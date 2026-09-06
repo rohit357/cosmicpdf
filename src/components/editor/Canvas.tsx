@@ -635,7 +635,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   return (
     <div
       ref={containerRef}
-      className="flex-1 overflow-auto bg-[#F1F5F9] flex items-start justify-center p-2 md:p-8"
+      className="flex-1 overflow-auto bg-[#F1F5F9] flex items-center justify-center p-2 md:p-8"
       style={{ touchAction: 'pan-x pan-y' }}
       onPointerDown={handleContainerPointerDown}
       onPointerMove={handleContainerPointerMove}
