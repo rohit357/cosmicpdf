@@ -179,6 +179,8 @@ Phase 1 (all tasks):
 - Post-M2.6 Phase 1: build ✓ (12 static pages, TS pass), smoke test `/` + `/editor` → 200. ESLint check in progress.
 - Post-M2.6 Phase 2: build ✓ (12 static pages, TS pass), smoke test `/` → 200. ESLint running in background.
 - Post-M2.6 Phase 2.5: build ✓ (12 static pages, TS pass), eslint src ✓ (0 errors/warnings), smoke test `/` + `/editor` → 200.
+- M2.6 UX Step 2: historical build and source lint passed. Browser validation confirmed the canvas was visible and vertically centered.
+- Post-Step 1 rollback: Chrome emulation at 375 x 667 confirmed the PDF opens at scrollLeft=0 and retains Step 2 vertical alignment. The scroller still reports 791px of horizontal extent for a 375px viewport.
 
 # Current Phase
 
@@ -255,14 +257,26 @@ const padding = isMobile ? 16 : 64;
 
 ## M2.6 Initial Zoom Issue (RESOLVED)
 
-## M2.6 Remaining Work
+## M2.6 UX Calibration - Step 1 (ATTEMPTED, ROLLED BACK)
 
-**Phase 3:** Pinch focal anchoring (RC-4)  
-**Phase 4:** Text editing + visualViewport (RC-5, RC-6)  
-**Phase 5:** Polish (RC-7, RC-8, RC-9)
+- In Chrome at 375 x 667 with dummy.pdf, the scroller measured scrollWidth=791px and clientWidth=375px. Step 1 set scrollLeft=208px, placing the PDF canvas at x=-199.07px to x=158.09px.
+- Manually setting scrollLeft=0 moved the PDF to approximately x=9px to x=366px. After removing the one-time scroll adjustment, a fresh upload opened at scrollLeft=0 with canvas bounds x=8.93px to x=366.09px. The scroller still measured 791px wide.
+- The flex scroller centers the relative, CSS-scaled page wrapper. Its Fabric canvas-container gives the wrapper a 1190.55px layout width. At scale(0.3), the painted page is 357.16px wide, while the untransformed layout box extends to x=782.78px. Including 8px of right padding explains the 791px scroll width. In browser-only probes, clipping wrapper descendants left the scroll width at 791px and temporarily hiding the Fabric container reduced it to 375px.
+- The extra horizontal scroll range at this zoom is accidental. The sizing interaction is confirmed for this fixture. A layout correction and verification that genuinely zoomed pages remain pannable are still pending.
 
-See M2.6 plan: `C:\Users\Admin\.claude\jobs\1869361d\tmp\M2.6_PLAN.md`
+## M2.6 UX Calibration - Step 2 (IMPLEMENTED, BROWSER-VALIDATED)
+
+- Commit 9f881e7 changed the canvas scroller from items-start to items-center to correct vertical placement.
+- After the Step 1 rollback, Chrome measured the canvas at y=26.94px to y=532.07px and its scrollport at y=48px to y=511px. Both centers are at y=279.5px. The taller page is clipped vertically by the scrollport in this test.
+- Physical Android Chrome validation remains open for BottomToolbar clipping, selection/deselection and the SelectionContextBar, and viewport changes when switching tools, placing Text, or opening and dismissing the keyboard.
+- M2.6_DIAGNOSTIC_REPORT.md and M2.6_VALIDATION_REPORT.md record the earlier browser sessions.
+
+## M2.6 UX Calibration Remaining Work
+
+**Step 3 (next):** Real-device validation (Android Chrome)
+**Step 4:** Fix any device-specific issues found
+**Step 5:** Add visualViewport keyboard handling if needed (RC-6)
 
 # Next Session
 
-M2.6 Phase 1 complete, awaiting approval for Phase 2+. If resuming: check `git status` — uncommitted changes mean Phase 1 not committed yet. After M2.6 complete → **M3 (gesture & input polish)**: pinch focal anchoring (overlaps with M2.6 Phase 3), two-finger pan in select mode, double-tap guard when tap hits fabric object, pinch-suppression while draw tool active, `visualViewport` keyboard handling on `text:editing:entered`, landscape slim chrome. Device testing required — emulation cannot be trusted for pinch or on-screen keyboard.
+M2.6 remains in progress. The next checks are Android Chrome validation and a targeted investigation of the remaining scroll range across zoom levels. After M2.6 complete → **M3 (gesture & input polish)**: pinch focal anchoring (overlaps with M2.6 Phase 3), two-finger pan in select mode, double-tap guard when tap hits fabric object, pinch-suppression while draw tool active, `visualViewport` keyboard handling on `text:editing:entered`, landscape slim chrome. Device testing required — emulation cannot be trusted for pinch or on-screen keyboard.
