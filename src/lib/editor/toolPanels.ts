@@ -67,7 +67,7 @@ export function openToolPanel() {
 
 export function selectTool(tool: ActiveTool) {
   finishCanvasTextEditing();
-  useEditorStore.getState().setActiveTool(tool);
+  useEditorStore.setState({ activeTool: tool, pendingPlacement: null });
   const panel = tools[tool].panel;
   useUIStore.setState({
     activeSheet: null,

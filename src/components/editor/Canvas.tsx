@@ -3,20 +3,34 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { useEditorStore } from '@/store/editorStore';
 import { usePdfStore } from '@/store/pdfStore';
-import { commitCanvasEdit, getActiveCanvas, setActiveCanvas } from '@/lib/canvas/canvasRegistry';
+import { clearActiveCanvas, commitCanvasEdit, finishCanvasTextEditing, getActiveCanvas, nudgeSelection, setActiveCanvas, syncCanvasObjects } from '@/lib/canvas/canvasRegistry';
+import { describeObject, identifyObject } from '@/lib/canvas/objectModel';
+import { useToastStore } from '@/components/ui/ToastProvider';
+import { useUIStore } from '@/store/uiStore';
+import { createHighlight, createImageElement, createRedactBox, createShape, createTextElement } from '@/lib/canvas/elements';
+import type { ShapeOptions } from '@/types';
 import { deleteSelectedObject, eraseObjectAt } from '@/lib/canvas/fabricManager';
 import type { Canvas as FabricCanvas } from 'fabric';
 
 interface CanvasEditorProps {
   canvasRef: React.MutableRefObject<FabricCanvas | null>;
+  restoreIds: React.RefObject<readonly string[]>;
 }
 
 // Tools that use interactive drag-to-draw
-const DRAG_DRAW_TOOLS = ['rectangle', 'circle', 'ellipse', 'line', 'arrow'];
+const DRAG_DRAW_TOOLS = ['rectangle', 'circle', 'ellipse', 'line', 'arrow', 'highlight'];
 // Tools that place on single click
-const CLICK_PLACE_TOOLS = ['text', 'highlight', 'redact'];
+const CLICK_PLACE_TOOLS = ['text', 'redact'];
 
-export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
+type DragState = {
+  id: number;
+  origin: { x: number; y: number };
+  latest: { x: number; y: number };
+  shape?: import('fabric').FabricObject;
+  finished: boolean;
+};
+
+export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProps) {
   const canvasElRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const pageFrameRef = useRef<HTMLDivElement>(null);
@@ -26,9 +40,10 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const [loadFailed, setLoadFailed] = useState(false);
 
   // Drag-to-draw state
-  const isDragging = useRef(false);
-  const dragOrigin = useRef({ x: 0, y: 0 });
-  const dragShapeRef = useRef<import('fabric').FabricObject | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const [placementPoint, setPlacementPoint] = useState<{ x: number; y: number } | null>(null);
+  const placingRef = useRef(false);
+  const inkPointer = useRef<number | null>(null);
 
   // Track if an object was already placed for click-place tools (one-shot)
   const hasPlacedRef = useRef(false);
@@ -36,7 +51,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   // Pinch-zoom state: active touch pointers on the scroll container and the
   // pinch baseline (finger distance + zoom) captured when the 2nd finger lands.
   const pinchPointers = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchBaseline = useRef<{ distance: number; zoom: number } | null>(null);
+  const pinchBaseline = useRef<{ distance: number; zoom: number; x: number; y: number } | null>(null);
 
   // Double-tap detection (touch): last tap time + position.
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
@@ -47,7 +62,8 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const setZoom = useEditorStore((s) => s.setZoom);
   const fitMode = useEditorStore((s) => s.fitMode);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
-  const setSelectedElement = useEditorStore((s) => s.setSelectedElement);
+  const pending = useEditorStore((s) => s.pendingPlacement);
+  const addToast = useToastStore((s) => s.addToast);
   const drawingOptions = useEditorStore((s) => s.drawingOptions);
   const textOptions = useEditorStore((s) => s.textOptions);
   const shapeOptions = useEditorStore((s) => s.shapeOptions);
@@ -143,10 +159,10 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
 
     let mounted = true;
     let canvas: FabricCanvas | undefined;
-    setSelectedElement(null);
+    useEditorStore.setState({ objects: [], selectedIds: [], selectionBounds: null, selectionBusy: false });
 
     const init = async () => {
-      const { initCanvas, setCanvasBackground, loadCanvasJSON } = await import('@/lib/canvas/fabricManager');
+      const { getFabric, initCanvas, setCanvasBackground, loadCanvasJSON } = await import('@/lib/canvas/fabricManager');
       if (!mounted || !canvasElRef.current) return;
 
       canvas = await initCanvas(canvasElRef.current, currentPage.width, currentPage.height);
@@ -164,16 +180,46 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
       canvasRef.current = canvas;
       setActiveCanvas(canvas);
       const readyCanvas = canvas;
-      const syncSelection = () => {
-        const active = readyCanvas.getActiveObject();
-        setSelectedElement(active ? active.toString() : null);
-      };
+      const syncSelection = () => syncCanvasObjects(readyCanvas);
       readyCanvas.on('selection:created', syncSelection);
+      readyCanvas.on('mouse:down', () => {
+        if (document.activeElement instanceof HTMLButtonElement) {
+          document.getElementById('editor-document')?.focus({ preventScroll: true });
+        }
+      });
       readyCanvas.on('selection:updated', syncSelection);
       readyCanvas.on('selection:cleared', syncSelection);
+      readyCanvas.on('before:transform', ({ transform }) => {
+        useEditorStore.setState({ selectionBusy: true });
+        readyCanvas.uniformScaling = describeObject(transform.target, 0).aspectLocked ?? true;
+      });
+      readyCanvas.on('mouse:up', () => {
+        readyCanvas.uniformScaling = true;
+        if (useEditorStore.getState().selectionBusy && !(readyCanvas.getActiveObject() as { isEditing?: boolean } | undefined)?.isEditing) {
+          useEditorStore.setState({ selectionBusy: false });
+        }
+      });
       readyCanvas.on('object:modified', saveState);
-      readyCanvas.on('path:created', saveState);
-      readyCanvas.on('text:editing:exited', saveState);
+      readyCanvas.on('path:created', ({ path }) => {
+        identifyObject(path, 'Ink');
+        saveState();
+      });
+      readyCanvas.on('text:editing:entered', () => useEditorStore.setState({ selectionBusy: true }));
+      readyCanvas.on('text:editing:exited', () => {
+        useEditorStore.setState({ selectionBusy: false });
+        saveState();
+      });
+      const ids = restoreIds.current;
+      restoreIds.current = [];
+      const restore = readyCanvas.getObjects().filter((object) => ids.includes(identifyObject(object)));
+      if (restore.length > 1) {
+        const { ActiveSelection } = await getFabric();
+        if (!mounted) return;
+        readyCanvas.setActiveObject(new ActiveSelection(restore, { canvas: readyCanvas }));
+      } else if (restore.length === 1) {
+        readyCanvas.setActiveObject(restore[0]);
+      }
+      syncSelection();
       readyCanvas.renderAll();
       setIsReady(true);
     };
@@ -188,10 +234,10 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     return () => {
       mounted = false;
       if (canvas && canvasRef.current === canvas) canvasRef.current = null;
-      if (canvas && getActiveCanvas() === canvas) setActiveCanvas(null);
+      if (canvas) clearActiveCanvas(canvas);
       if (canvas) void canvas.dispose();
     };
-  }, [currentPage, currentPageIndex, canvasRef, saveState, setSelectedElement]);
+  }, [currentPage, currentPageIndex, canvasRef, saveState, restoreIds]);
 
   // Handle tool changes (freehand drawing/eraser mode)
   useEffect(() => {
@@ -223,7 +269,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
       if (
         DRAG_DRAW_TOOLS.includes(activeTool) ||
         CLICK_PLACE_TOOLS.includes(activeTool) ||
-        activeTool === 'eraser'
+        activeTool === 'eraser' || activeTool === 'pen'
       ) {
         // Drop any existing selection: its handles disappear with
         // selectable=false, but fabric would still report an active object —
@@ -251,7 +297,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   // Pro behavior: place ONE object → auto-switch to select
   // =============================================
   const handleClickPlace = useCallback(
-    async (e: React.PointerEvent) => {
+    async (event: { clientX: number; clientY: number }) => {
       if (!canvasRef.current) return;
 
       // Prevent double-placing — one-shot per tool activation
@@ -259,21 +305,20 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
       hasPlacedRef.current = true;
 
       const canvas = canvasRef.current;
-      const { x, y } = getCanvasCoords(e);
-
-      const elements = await import('@/lib/canvas/elements');
+      const { x, y } = getCanvasCoords(event);
 
       let placedObj: import('fabric').FabricObject | null = null;
 
       switch (activeTool) {
         case 'text': {
-          const textEl = await elements.createTextElement(
+          const textEl = await createTextElement(
             'Type here...',
             x,
             y,
             textOptions
           );
           if (!isCurrentCanvas(canvas)) return;
+          identifyObject(textEl, 'Text');
           canvas.add(textEl);
           placedObj = textEl;
 
@@ -288,24 +333,10 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
           return; // Commit the insertion when inline editing ends.
         }
 
-        case 'highlight': {
-          const highlight = await elements.createHighlight(
-            x,
-            y,
-            undefined,
-            undefined,
-            highlightOptions.color,
-            highlightOptions.opacity
-          );
-          if (!isCurrentCanvas(canvas)) return;
-          canvas.add(highlight);
-          placedObj = highlight;
-          break;
-        }
-
         case 'redact': {
-          const redact = await elements.createRedactBox(x, y);
+          const redact = await createRedactBox(x, y);
           if (!isCurrentCanvas(canvas)) return;
+          identifyObject(redact, 'Cover area');
           canvas.add(redact);
           placedObj = redact;
           break;
@@ -325,94 +356,100 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         canvas.renderAll();
       }
     },
-    [activeTool, textOptions, highlightOptions, getCanvasCoords, saveState, canvasRef, switchToSelect, isCurrentCanvas]
+    [activeTool, textOptions, getCanvasCoords, saveState, canvasRef, switchToSelect, isCurrentCanvas]
   );
 
   // =============================================
   // DRAG-TO-DRAW handlers (rectangle, circle, ellipse, line, arrow)
   // =============================================
-  const handleDragStart = useCallback(
-    async (e: React.PointerEvent) => {
-      const canvas = canvasRef.current;
-      if (!canvas || !DRAG_DRAW_TOOLS.includes(activeTool)) return;
+  const updateDrag = useCallback(() => {
+    const drag = dragRef.current;
+    const canvas = canvasRef.current;
+    const shape = drag?.shape;
+    if (!drag || !shape || !canvas || !isCurrentCanvas(canvas)) return;
 
-      const { x, y } = getCanvasCoords(e);
-      isDragging.current = true;
-      dragOrigin.current = { x, y };
+    const { origin, latest } = drag;
+    const dx = latest.x - origin.x;
+    const dy = latest.y - origin.y;
+    const w = Math.abs(dx);
+    const h = Math.abs(dy);
+    const left = Math.min(latest.x, origin.x);
+    const top = Math.min(latest.y, origin.y);
+    if (activeTool === 'line' || activeTool === 'arrow') {
+      const length = Math.max(1, Math.hypot(dx, dy));
+      shape.set({ originX: 'center', originY: 'center', left: origin.x + dx / 2,
+        top: origin.y + dy / 2, angle: Math.atan2(dy, dx) * 180 / Math.PI, scaleX: length / shape.width });
+    } else if (activeTool === 'circle') {
+      shape.set({ originX: 'left', originY: 'top', left, top, radius: Math.max(1, w, h) / 2 });
+    } else if (activeTool === 'ellipse') {
+      shape.set({ originX: 'left', originY: 'top', left, top, rx: Math.max(1, w) / 2, ry: Math.max(1, h) / 2 });
+    } else {
+      const tapHighlight = activeTool === 'highlight' && drag.finished && w < 3 && h < 3;
+      shape.set({ originX: 'left', originY: 'top', left, top,
+        width: tapHighlight ? 200 : Math.max(1, w), height: tapHighlight ? 30 : Math.max(1, h) });
+    }
+    shape.setCoords();
+    if (drag.finished) {
+      dragRef.current = null;
+      switchToSelect();
+      canvas.setActiveObject(shape);
+      saveState();
+    }
+    canvas.requestRenderAll();
+  }, [activeTool, canvasRef, isCurrentCanvas, saveState, switchToSelect]);
 
-      const elements = await import('@/lib/canvas/elements');
-      const shape = await elements.createShape(
-        activeTool as import('@/types').ShapeOptions['type'],
-        x,
-        y,
-        shapeOptions,
-        1,
-        1
-      );
-      if (!isDragging.current || !isCurrentCanvas(canvas)) return;
-      shape.selectable = false;
-      shape.evented = false;
+  const handleDragStart = useCallback(async (event: React.PointerEvent) => {
+    const canvas = canvasRef.current;
+    if (!canvas || dragRef.current) return;
+    const origin = getCanvasCoords(event);
+    const drag: DragState = {
+      id: event.pointerId, origin, latest: origin, finished: false,
+    };
+    dragRef.current = drag;
+    const directional = activeTool === 'line' || activeTool === 'arrow';
+    const shape = activeTool === 'highlight'
+      ? await createHighlight(origin.x, origin.y, 1, 1, highlightOptions.color, highlightOptions.opacity)
+      : await createShape(activeTool as ShapeOptions['type'], origin.x, origin.y, shapeOptions,
+        directional ? 180 : 1, directional ? 0 : 1);
+    if (dragRef.current !== drag || !isCurrentCanvas(canvas)) return;
+    const kind = activeTool === 'highlight' ? 'Area highlight' : activeTool === 'arrow' ? 'Arrow' : activeTool === 'line' ? 'Line' : 'Shape';
+    identifyObject(shape, kind);
+    shape.set({ selectable: false, evented: false });
+    canvas.add(shape);
+    drag.shape = shape;
+    updateDrag();
+  }, [canvasRef, activeTool, getCanvasCoords, highlightOptions, shapeOptions, isCurrentCanvas, updateDrag]);
 
-      canvas.add(shape);
-      dragShapeRef.current = shape;
-      canvas.renderAll();
-    },
-    [activeTool, shapeOptions, getCanvasCoords, canvasRef, isCurrentCanvas]
-  );
+  const cancelDrag = useCallback(() => {
+    const shape = dragRef.current?.shape;
+    dragRef.current = null;
+    if (shape) canvasRef.current?.remove(shape);
+  }, [canvasRef]);
 
-  const handleDragMove = useCallback(
-    (e: React.PointerEvent) => {
-      if (!isDragging.current || !dragShapeRef.current || !canvasRef.current) return;
+  useEffect(() => cancelDrag, [activeTool, cancelDrag]);
 
-      const { x, y } = getCanvasCoords(e);
-      const origin = dragOrigin.current;
-      const shape = dragShapeRef.current;
-
-      const w = Math.abs(x - origin.x);
-      const h = Math.abs(y - origin.y);
-      const left = Math.min(x, origin.x);
-      const top = Math.min(y, origin.y);
-
-      const type = activeTool as import('@/types').ShapeOptions['type'];
-
-      if (type === 'rectangle') {
-        shape.set({ left, top, width: w, height: h });
-      } else if (type === 'circle') {
-        const radius = Math.max(w, h) / 2;
-        shape.set({ left, top, radius } as Record<string, unknown>);
-      } else if (type === 'ellipse') {
-        shape.set({ left, top, rx: w / 2, ry: h / 2 } as Record<string, unknown>);
-      } else if (type === 'line') {
-        shape.set({ x1: origin.x, y1: origin.y, x2: x, y2: y } as Record<string, unknown>);
-      } else if (type === 'arrow') {
-        // For arrow group, reposition entire group
-        shape.set({ left: origin.x, top: origin.y, scaleX: w / 180 || 0.01, scaleY: 1 } as Record<string, unknown>);
-      }
-
-      shape.setCoords();
-      canvasRef.current.renderAll();
-    },
-    [activeTool, getCanvasCoords, canvasRef]
-  );
-
-  const handleDragEnd = useCallback(() => {
-    if (!isDragging.current) return;
-    isDragging.current = false;
-    if (!dragShapeRef.current || !canvasRef.current) return;
-    const shape = dragShapeRef.current;
-
-    // Make the shape selectable again
-    shape.selectable = true;
-    shape.evented = true;
-
-    dragShapeRef.current = null;
-    saveState();
-
-    // Pro behavior: after drawing shape, switch to select and highlight it
-    switchToSelect();
-    canvasRef.current.setActiveObject(shape);
-    canvasRef.current.renderAll();
-  }, [saveState, canvasRef, switchToSelect]);
+  const placeAsset = useCallback(async (point: { x: number; y: number }) => {
+    const canvas = canvasRef.current;
+    const placement = useEditorStore.getState().pendingPlacement;
+    if (!canvas || !placement || placingRef.current) return;
+    placingRef.current = true;
+    try {
+      const image = await createImageElement(placement.dataUrl, point.x, point.y, placement.kind === 'Signature' ? 200 : 300);
+      if (!isCurrentCanvas(canvas) || useEditorStore.getState().pendingPlacement !== placement) return;
+      image.set({ originX: 'center', originY: 'center', opacity: placement.opacity });
+      identifyObject(image, placement.kind);
+      canvas.add(image);
+      canvas.setActiveObject(image);
+      canvas.requestRenderAll();
+      useEditorStore.setState({ pendingPlacement: null });
+      saveState();
+    } catch {
+      addToast({ type: 'error', message: 'Couldn’t place this image. Try another file.' });
+      if (useEditorStore.getState().pendingPlacement === placement) useEditorStore.setState({ pendingPlacement: null });
+    } finally {
+      placingRef.current = false;
+    }
+  }, [canvasRef, isCurrentCanvas, saveState, addToast]);
 
   // =============================================
   // ERASER handler
@@ -423,6 +460,34 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     const { x, y } = getCanvasCoords(e);
     eraseObjectAt(canvas, x, y);
   }, [getCanvasCoords, canvasRef]);
+
+  const drawInk = useCallback((event: React.PointerEvent, phase: 'start' | 'move' | 'end') => {
+    const canvas = canvasRef.current;
+    const brush = canvas?.freeDrawingBrush;
+    if (!canvas || !brush) return;
+    const pointer = canvas.getScenePoint(event.nativeEvent);
+    const data = { e: event.nativeEvent, pointer };
+    if (phase === 'start') {
+      if (pinchPointers.current.size > 1 || event.button !== 0) return;
+      inkPointer.current = event.pointerId;
+      brush.onMouseDown(pointer, data);
+    } else if (inkPointer.current === event.pointerId) {
+      if (phase === 'move') brush.onMouseMove(pointer, data);
+      else {
+        inkPointer.current = null;
+        brush.onMouseUp(data);
+      }
+    }
+  }, [canvasRef]);
+
+  const cancelInk = useCallback(() => {
+    if (inkPointer.current === null) return;
+    inkPointer.current = null;
+    const canvas = canvasRef.current;
+    if (canvas) canvas.clearContext(canvas.contextTop);
+  }, [canvasRef]);
+
+  useEffect(() => cancelInk, [activeTool, cancelInk]);
 
   // =============================================
   // Unified pointer handlers (mouse, touch, pen)
@@ -438,7 +503,9 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
       } catch {
         // ignore capture errors (unsupported / already released)
       }
-      if (CLICK_PLACE_TOOLS.includes(activeTool)) {
+      if (activeTool === 'pen') {
+        drawInk(e, 'start');
+      } else if (CLICK_PLACE_TOOLS.includes(activeTool)) {
         handleClickPlace(e);
       } else if (DRAG_DRAW_TOOLS.includes(activeTool)) {
         handleDragStart(e);
@@ -446,19 +513,22 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         handleEraser(e);
       }
     },
-    [activeTool, handleClickPlace, handleDragStart, handleEraser]
+    [activeTool, drawInk, handleClickPlace, handleDragStart, handleEraser]
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
-      if (DRAG_DRAW_TOOLS.includes(activeTool)) {
-        handleDragMove(e);
+      if (activeTool === 'pen') drawInk(e, 'move');
+      const drag = dragRef.current;
+      if (drag?.id === e.pointerId && !drag.finished) {
+        drag.latest = getCanvasCoords(e);
+        updateDrag();
       } else if (activeTool === 'eraser' && e.isPrimary && e.buttons !== 0) {
         // Drag-to-erase: keep erasing while the pointer is pressed and moving.
         handleEraser(e);
       }
     },
-    [activeTool, handleDragMove, handleEraser]
+    [activeTool, drawInk, getCanvasCoords, updateDrag, handleEraser]
   );
 
   const handlePointerUp = useCallback(
@@ -468,42 +538,68 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
       } catch {
         // ignore
       }
-      if (DRAG_DRAW_TOOLS.includes(activeTool)) handleDragEnd();
+      const drag = dragRef.current;
+      if (drag?.id === e.pointerId) {
+        drag.latest = getCanvasCoords(e);
+        drag.finished = true;
+        updateDrag();
+      }
+      if (activeTool === 'pen') drawInk(e, 'end');
       if (activeTool === 'eraser' && e.isPrimary) saveState();
     },
-    [activeTool, handleDragEnd, saveState]
+    [activeTool, drawInk, getCanvasCoords, updateDrag, saveState]
   );
 
   // Handle keyboard shortcuts
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing ||
-          (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable], [role=dialog]'))) return;
-      if (!canvasRef.current) return;
-
-      // Delete selected object
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        const activeObj = canvasRef.current.getActiveObject();
-        // Nothing selected: no edit to record. Saving here pushed a snapshot
-        // identical to the previous one, so the next undo appeared to do nothing.
-        if (!activeObj) return;
-        // Don't delete if editing text
-        if ((activeObj as unknown as { isEditing?: boolean }).isEditing) return;
-
-        e.preventDefault();
-        deleteSelectedObject(canvasRef.current);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const focus = event.target instanceof HTMLElement ? event.target : null;
+      if (focus?.closest('[role=dialog], [role=menu]')) return;
+      const canvas = canvasRef.current;
+      if (!canvas || useUIStore.getState().viewMode === 'scroll') return;
+      const selected = canvas.getActiveObject() as (import('fabric').FabricObject & { isEditing?: boolean }) | undefined;
+      if (event.key === 'Escape' && selected?.isEditing) {
+        finishCanvasTextEditing();
+        return;
+      }
+      if (focus?.closest('input, textarea, select, [contenteditable], button, a')) return;
+      if (event.key === 'Escape') {
+        if (useEditorStore.getState().pendingPlacement) useEditorStore.setState({ pendingPlacement: null });
+        else if (selected) { canvas.discardActiveObject(); canvas.requestRenderAll(); }
+        else switchToSelect();
+        return;
+      }
+      if (selected?.isEditing || event.altKey || event.ctrlKey || event.metaKey) return;
+      const pendingAsset = useEditorStore.getState().pendingPlacement;
+      if (event.key === 'Enter' && (pendingAsset || CLICK_PLACE_TOOLS.includes(activeTool))) {
+        const viewport = containerRef.current?.getBoundingClientRect();
+        const page = canvasElRef.current?.getBoundingClientRect();
+        if (!viewport || !page || !page.width) return;
+        event.preventDefault();
+        const clientX = (Math.max(viewport.left, page.left) + Math.min(viewport.right, page.right)) / 2;
+        const clientY = (Math.max(viewport.top, page.top) + Math.min(viewport.bottom, page.bottom)) / 2;
+        if (pendingAsset) void placeAsset(getCanvasCoords({ clientX, clientY }));
+        else void handleClickPlace({ clientX, clientY });
+      }
+      if (!selected) return;
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        deleteSelectedObject(canvas);
         saveState();
       }
-
-      // Escape key to cancel placement and go back to select
-      if (e.key === 'Escape') {
-        switchToSelect();
+      const step = event.shiftKey ? 10 : 1;
+      const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+      const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+      if (dx || dy) {
+        event.preventDefault();
+        nudgeSelection(canvas, dx, dy);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [canvasRef, saveState, switchToSelect]);
+  }, [activeTool, canvasRef, saveState, switchToSelect, placeAsset, handleClickPlace, getCanvasCoords]);
 
   const startPan = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'touch' || event.button !== 0) return;
@@ -524,7 +620,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const getCursor = () => {
     if (DRAG_DRAW_TOOLS.includes(activeTool)) return 'crosshair';
     if (CLICK_PLACE_TOOLS.includes(activeTool)) return 'crosshair';
-    if (activeTool === 'eraser') return 'crosshair';
+    if (activeTool === 'eraser' || activeTool === 'pen') return 'crosshair';
     return 'default';
   };
 
@@ -532,7 +628,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const needsOverlay =
     DRAG_DRAW_TOOLS.includes(activeTool) ||
     CLICK_PLACE_TOOLS.includes(activeTool) ||
-    activeTool === 'eraser';
+    activeTool === 'eraser' || activeTool === 'pen';
 
   // =============================================
   // Pinch-to-zoom (two-finger) on the scroll container.
@@ -546,7 +642,9 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     if (pinchPointers.current.size === 2) {
       const [a, b] = Array.from(pinchPointers.current.values());
       const distance = Math.hypot(a.x - b.x, a.y - b.y);
-      pinchBaseline.current = { distance, zoom };
+      pinchBaseline.current = { distance, zoom, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      cancelInk();
+      cancelDrag();
       lastTapRef.current = null; // a pinch is not a tap
       return;
     }
@@ -567,7 +665,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
       }
     }
-  }, [zoom, setZoom, activeTool]);
+  }, [zoom, setZoom, activeTool, cancelInk, cancelDrag]);
 
   const handleContainerPointerMove = useCallback((e: React.PointerEvent) => {
     if (e.pointerType !== 'touch') return;
@@ -577,13 +675,24 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     if (pinchPointers.current.size === 2 && pinchBaseline.current) {
       const [a, b] = Array.from(pinchPointers.current.values());
       const distance = Math.hypot(a.x - b.x, a.y - b.y);
-      const { distance: baseDist, zoom: baseZoom } = pinchBaseline.current;
+      const baseline = pinchBaseline.current;
+      const { distance: baseDist, zoom: baseZoom } = baseline;
+      const viewport = containerRef.current;
+      if (viewport) {
+        const x = (a.x + b.x) / 2;
+        const y = (a.y + b.y) / 2;
+        viewport.scrollLeft += baseline.x - x;
+        viewport.scrollTop += baseline.y - y;
+        baseline.x = x;
+        baseline.y = y;
+        rememberCenter();
+      }
       if (baseDist > 0) {
         const nextZoom = baseZoom * (distance / baseDist);
         setZoom(nextZoom); // store clamps to [0.25, 3]
       }
     }
-  }, [setZoom]);
+  }, [setZoom, rememberCenter]);
 
   const handleContainerPointerUp = useCallback((e: React.PointerEvent) => {
     if (e.pointerType !== 'touch') return;
@@ -597,6 +706,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     <div
       ref={containerRef}
       className="relative min-h-0 flex-1 overflow-auto bg-[var(--editor-canvas)] [scrollbar-gutter:stable]"
+      data-editor-viewport
       onScroll={rememberCenter}
       style={{ touchAction: 'pan-x pan-y' }}
       onPointerDown={handleContainerPointerDown}
@@ -619,8 +729,21 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
-                onPointerCancel={handlePointerUp}
+                onPointerCancel={() => { cancelInk(); cancelDrag(); if (activeTool === 'eraser') saveState(); }}
               />
+            )}
+            {isReady && pending && (
+              <div className="absolute inset-0 z-20 cursor-crosshair"
+                onPointerMove={(event) => setPlacementPoint(getCanvasCoords(event))}
+                onPointerLeave={() => setPlacementPoint(null)}
+                onClick={(event) => void placeAsset(getCanvasCoords(event))}>
+                {placementPoint && (
+                  // eslint-disable-next-line @next/next/no-img-element -- local placement preview
+                  <img src={pending.dataUrl} alt="" draggable={false}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 opacity-60"
+                    style={{ left: placementPoint.x, top: placementPoint.y, width: pending.kind === 'Signature' ? 200 : 300 }} />
+                )}
+              </div>
             )}
             {isReady && activeTool === 'pan' && (
               <div className="absolute inset-0 z-10 cursor-grab active:cursor-grabbing"

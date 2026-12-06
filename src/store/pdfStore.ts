@@ -44,12 +44,14 @@ function resetDocumentControls() {
   useHistoryStore.getState().clear();
   useEditorStore.setState({
     activeTool: 'select',
-    selectedElementId: null,
+    objects: [],
+    selectedIds: [],
+    selectionBounds: null,
+    selectionBusy: false,
+    pendingPlacement: null,
     currentPageIndex: 0,
     zoom: 1,
     fitMode: 'page',
-    signatureDataUrl: null,
-    imageDataUrl: null,
   });
   useUIStore.setState({ viewMode: 'edit', activeSheet: null, sidebarOpen: false, propertiesPanelOpen: false });
 }

@@ -4,6 +4,7 @@
 // ==========================================
 
 import type { Canvas as FabricCanvas } from 'fabric';
+import { objectProperties, renewObjectId } from './objectModel';
 
 let fabricModule: typeof import('fabric') | null = null;
 
@@ -13,6 +14,7 @@ let fabricModule: typeof import('fabric') | null = null;
 export async function getFabric(): Promise<typeof import('fabric')> {
   if (fabricModule) return fabricModule;
   fabricModule = await import('fabric');
+  fabricModule.FabricObject.customProperties = [...new Set([...fabricModule.FabricObject.customProperties, ...objectProperties])];
   return fabricModule;
 }
 
@@ -245,9 +247,10 @@ export async function duplicateSelectedObject(canvas: FabricCanvas): Promise<boo
   if (clone instanceof fabric.ActiveSelection) {
     // Multi-selection clones need their members added individually.
     clone.canvas = canvas;
-    clone.forEachObject((obj) => canvas.add(obj));
+    clone.forEachObject((obj) => { renewObjectId(obj); canvas.add(obj); });
     clone.setCoords();
   } else {
+    renewObjectId(clone);
     canvas.add(clone);
   }
 

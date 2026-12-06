@@ -1,9 +1,10 @@
 'use client';
 
 import { useRef } from 'react';
-import { Columns2, Ellipsis, PenLine, SlidersHorizontal } from 'lucide-react';
+import { Columns2, Ellipsis, Layers, PenLine, SlidersHorizontal } from 'lucide-react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import PageStrip from './PageStrip';
+import ObjectsNavigator from './ObjectsNavigator';
 import { useEditorStore } from '@/store/editorStore';
 import { useUIStore } from '@/store/uiStore';
 import { insertTools, markupTools, openToolPanel, selectTool, tools } from '@/lib/editor/toolPanels';
@@ -11,12 +12,12 @@ import type { ActiveTool } from '@/types';
 
 export default function BottomToolbar() {
   const activeTool = useEditorStore((state) => state.activeTool);
-  const selected = useEditorStore((state) => state.selectedElementId);
+  const selected = useEditorStore((state) => state.selectedIds.length);
   const viewMode = useUIStore((state) => state.viewMode);
   const sheet = useUIStore((state) => state.activeSheet);
   const setSheet = useUIStore((state) => state.setActiveSheet);
   const trigger = useRef<HTMLButtonElement>(null);
-  const activeSheet = sheet === 'draw' || sheet === 'pages' || sheet === 'more' ? sheet : null;
+  const activeSheet = sheet === 'draw' || sheet === 'pages' || sheet === 'objects' || sheet === 'more' ? sheet : null;
 
   const toolButton = (id: ActiveTool) => {
     const { label, icon: Icon } = tools[id];
@@ -58,13 +59,17 @@ export default function BottomToolbar() {
       }}>
         <SheetContent side="bottom" finalFocus={trigger} className="workspace-surface md:hidden max-h-[70dvh] overflow-auto rounded-t-xl bg-white pb-[env(safe-area-inset-bottom)]">
           <SheetHeader>
-            <SheetTitle>{activeSheet === 'pages' ? 'Pages' : activeSheet === 'draw' ? 'Mark up' : 'More tools'}</SheetTitle>
+            <SheetTitle>{activeSheet === 'pages' ? 'Pages' : activeSheet === 'objects' ? 'Objects' : activeSheet === 'draw' ? 'Mark up' : 'More tools'}</SheetTitle>
           </SheetHeader>
           {activeSheet === 'pages' && <PageStrip onNavigate={() => setSheet(null)} />}
+          {activeSheet === 'objects' && <ObjectsNavigator onNavigate={() => setSheet(null)} />}
           {activeSheet === 'draw' && <div className="grid grid-cols-2 gap-1 px-3 pb-3">{markupTools.map(toolButton)}</div>}
           {activeSheet === 'more' && (
             <div className="grid grid-cols-2 gap-1 px-3 pb-3">
               {toolButton('pan')}
+              <button type="button" className="workspace-tool flex min-h-11 items-center gap-2 rounded px-3" onClick={() => setSheet('objects')}>
+                <Layers aria-hidden="true" />Objects
+              </button>
               {viewMode === 'edit' && tools[activeTool].panel && (
                 <button type="button" className="workspace-tool flex min-h-11 items-center gap-2 rounded px-3" onClick={openToolPanel}>
                   <SlidersHorizontal aria-hidden="true" />Tool options

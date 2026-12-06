@@ -17,9 +17,20 @@ Note: `node_modules/next/dist/docs/` is the authoritative Next.js reference per 
 
 Data flow: upload → session-scoped bytes in pdfStore → PDF.js progressively renders PNG blob URLs → Fabric displays the active page and saves overlay-only JSON → offscreen compositor → flattened PDF via pdf-lib.
 
+# Redesign Slice 3 · Object editing · 6 December 2026
+
+Slice 2 was pushed to `origin/main` at `c3abdde`.
+
+- Fabric overlays carry stable object IDs through serialization, page visits and history. Duplicate assigns new IDs to each copied overlay. The Objects navigator and selection toolbar use the same page-scoped object data.
+- The inspector edits selected objects with shared properties and mixed values for multi-selection. Tool defaults stay separate. Geometry uses displayed page points independently of zoom. Image and signature placement waits for a point on the page and supports Enter with the document focused. Image width and height honor aspect lock.
+- Nudge, align, stacking, selection style, duplicate and delete use the existing history transaction path. Area highlight accepts a drag or a tap, and arrows follow the drag direction. A second touch cancels the uncommitted ink preview and lets the user pan and zoom.
+- Production build, TypeScript, source lint and Git whitespace checks passed. Production Chromium verified style isolation, single-step undo and redo, stable IDs across page changes, position and size at multiple zoom levels, invalid input, directional arrows, drag-sized highlighting, keyboard visual-signature placement, mixed selection, duplication, flattened export and mobile sheet focus return. Emulated touch also verified one-finger ink, two-finger panning and stray-stroke cancellation. Session replacement during rendering and retry with retained edits still passed.
+- Physical-device gesture and soft-keyboard validation remain pending. Page assembly belongs to Slice 4. Source-preserving overlays and native PDF annotations remain subject to separate format qualification.
+- The pre-push Chromium regression pass exercised Slices 1–3 together against the production build. It covered first and cross-page undo/redo, replacement during rendering, incomplete-export gating, injected render and export failures, mixed-size PDF readback, original-file rotation and page-deletion copies, and export before replacement. It also checked reading navigation, the shared tool catalog, five viewport widths from 320 to 1440 px, keyboard signature placement, selection editing and mobile touch/focus behavior. The external PDF.js readback emitted a standard-font configuration warning while the text-extraction assertion passed.
+
 # Redesign Slice 2 · Hybrid shell and navigation · 6 December 2026
 
-Slice 1 and the approved design documents are on `origin/main` at `67a1763`. Slice 2 is in the working tree.
+Slice 1 and the approved design documents were pushed at `67a1763`. Slice 2 was pushed at `c3abdde`.
 
 - The document header owns File, undo/redo and Export. Desktop and phone tools share the catalog in `src/lib/editor/toolPanels.ts`. Image and signature preparation still use the existing components, and signature entry opens the requested tab. File utilities still operate on the original PDF and disclose that scope.
 - Pages opens a thumbnail rail on desktop and a sheet on phones. The view bar owns page entry, navigation, Read/Edit and zoom. The canvas measures its scroll viewport for Fit width and Fit page. Its layout frame matches the scaled page dimensions so zoomed page edges remain reachable. Phone selection actions take the place of the tool row.

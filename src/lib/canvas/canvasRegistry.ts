@@ -1,41 +1,122 @@
-// ==========================================
-// COSMIC PDF - Active Canvas Registry
-// Module-scoped reference to the currently mounted fabric.js canvas.
-// Replaces the previous `window.__cosmicPdfCanvas` global so consumers
-// (e.g. Toolbar actions) don't reach through the window object.
-// ==========================================
-
 import type { Canvas as FabricCanvas, IText } from 'fabric';
 import { useEditorStore } from '@/store/editorStore';
 import { useHistoryStore } from '@/store/historyStore';
 import { usePdfStore } from '@/store/pdfStore';
+import { describeObject, editObject, identifyObject, type ObjectEdit } from './objectModel';
+import { DEFAULT_RENDER_SCALE } from '@/lib/pdf/renderer';
+import { getFabric } from './fabricManager';
 
-let activeCanvas: FabricCanvas | null = null;
+let active: { canvas: FabricCanvas; sessionId: number; pageIndex: number } | undefined;
 
-/** Register the currently mounted editor canvas. Called by the canvas host component. */
-export function setActiveCanvas(canvas: FabricCanvas | null): void {
-  activeCanvas = canvas;
+export function setActiveCanvas(canvas: FabricCanvas) {
+  active = { canvas, sessionId: usePdfStore.getState().sessionId, pageIndex: useEditorStore.getState().currentPageIndex };
 }
 
-/** Get the currently mounted editor canvas, or null if none is mounted. */
-export function getActiveCanvas(): FabricCanvas | null {
-  return activeCanvas;
+export function clearActiveCanvas(canvas: FabricCanvas) {
+  if (active?.canvas === canvas) active = undefined;
+}
+
+export function getActiveCanvas() {
+  if (active?.sessionId === usePdfStore.getState().sessionId &&
+      active.pageIndex === useEditorStore.getState().currentPageIndex) return active.canvas;
+  return null;
 }
 
 export function finishCanvasTextEditing() {
-  const object = activeCanvas?.getActiveObject() as IText | undefined;
+  const object = getActiveCanvas()?.getActiveObject() as IText | undefined;
   if (object?.isEditing) object.exitEditing();
+}
+
+export function syncCanvasObjects(canvas: FabricCanvas) {
+  if (canvas !== getActiveCanvas()) return;
+  const selection = canvas.getActiveObject();
+  useEditorStore.setState({
+    objects: canvas.getObjects().map(describeObject),
+    selectedIds: canvas.getActiveObjects().map((object) => identifyObject(object)),
+    selectionBounds: selection?.getBoundingRect() ?? null,
+  });
 }
 
 export function commitCanvasEdit(canvas: FabricCanvas, sessionId: number, pageIndex: number) {
   const document = usePdfStore.getState();
   if (document.sessionId !== sessionId || useEditorStore.getState().currentPageIndex !== pageIndex ||
-      canvas !== activeCanvas) return;
+      canvas !== getActiveCanvas()) return;
 
+  syncCanvasObjects(canvas);
   const before = document.canvasStates[pageIndex];
   const after = canvas.size() > 0 ? JSON.stringify({ objects: canvas.toObject().objects }) : undefined;
   if (before === after) return;
 
   document.updateCanvasState(pageIndex, after);
   useHistoryStore.getState().recordEdit({ pageIndex, before, after });
+}
+
+export function commitActiveCanvas(canvas: FabricCanvas) {
+  if (active?.canvas === canvas) commitCanvasEdit(canvas, active.sessionId, active.pageIndex);
+}
+
+export function editSelection(edit: ObjectEdit) {
+  const canvas = getActiveCanvas();
+  if (!canvas) return;
+  finishCanvasTextEditing();
+  canvas.getActiveObjects().forEach((object) => editObject(object, edit));
+  const selection = canvas.getActiveObject();
+  selection?.set('dirty', true);
+  selection?.setCoords();
+  canvas.requestRenderAll();
+  commitActiveCanvas(canvas);
+}
+
+export function selectObject(id: string) {
+  const canvas = getActiveCanvas();
+  const object = canvas?.getObjects().find((item) => identifyObject(item) === id);
+  if (!canvas || !object) return;
+  finishCanvasTextEditing();
+  canvas.setActiveObject(object);
+  canvas.requestRenderAll();
+}
+
+export function nudgeSelection(canvas: FabricCanvas, dx: number, dy: number) {
+  const selection = canvas.getActiveObject();
+  if (!selection) return;
+  const center = selection.getCenterPoint();
+  selection.setXY(center.setXY(center.x + dx * DEFAULT_RENDER_SCALE, center.y + dy * DEFAULT_RENDER_SCALE), 'center', 'center');
+  selection.setCoords();
+  canvas.requestRenderAll();
+  commitActiveCanvas(canvas);
+}
+
+export function stackSelection(direction: 'front' | 'back') {
+  const canvas = getActiveCanvas();
+  if (!canvas) return;
+  const selected = new Set(canvas.getActiveObjects());
+  const ordered = canvas.getObjects().filter((object) => selected.has(object));
+  if (direction === 'front') ordered.forEach((object) => canvas.bringObjectToFront(object));
+  else ordered.reverse().forEach((object) => canvas.sendObjectToBack(object));
+  canvas.requestRenderAll();
+  commitActiveCanvas(canvas);
+}
+
+export async function alignSelection(edge: 'left' | 'right' | 'top' | 'bottom') {
+  const canvas = getActiveCanvas();
+  const selection = canvas?.getActiveObject();
+  const objects = canvas?.getActiveObjects();
+  if (!canvas || !selection || !objects || objects.length < 2) return;
+  const { ActiveSelection } = await getFabric();
+  if (canvas !== getActiveCanvas() || selection !== canvas.getActiveObject()) return;
+  const bounds = selection.getBoundingRect();
+  canvas.discardActiveObject();
+  objects.forEach((object) => {
+    const rect = object.getBoundingRect();
+    const center = object.getCenterPoint();
+    const dx = edge === 'left' ? bounds.left - rect.left : edge === 'right'
+      ? bounds.left + bounds.width - rect.left - rect.width : 0;
+    const dy = edge === 'top' ? bounds.top - rect.top : edge === 'bottom'
+      ? bounds.top + bounds.height - rect.top - rect.height : 0;
+    object.setXY(center.setXY(center.x + dx, center.y + dy), 'center', 'center');
+    object.setCoords();
+  });
+  canvas.setActiveObject(new ActiveSelection(objects, { canvas }));
+  canvas.requestRenderAll();
+  commitActiveCanvas(canvas);
 }

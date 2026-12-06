@@ -14,11 +14,12 @@ import dynamic from 'next/dynamic';
 import type { Canvas as FabricCanvas } from 'fabric';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
-import { commitCanvasEdit, finishCanvasTextEditing } from '@/lib/canvas/canvasRegistry';
+import { finishCanvasTextEditing } from '@/lib/canvas/canvasRegistry';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { tools } from '@/lib/editor/toolPanels';
 import TaskToolbar from '@/components/editor/TaskToolbar';
 import ViewControls from '@/components/editor/ViewControls';
+import ObjectInspector from '@/components/editor/ObjectInspector';
 import { X } from 'lucide-react';
 
 // Dynamically import heavy UI components
@@ -67,8 +68,11 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
 
   const activeTool = useEditorStore((s) => s.activeTool);
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex);
+  const hasSelection = useEditorStore((s) => s.selectedIds.length > 0);
+  const pendingPlacement = useEditorStore((s) => s.pendingPlacement);
 
   const [historyRestore, setHistoryRestore] = useState(0);
+  const restoreIds = useRef<readonly string[]>([]);
 
   const propertiesPanelOpen = useUIStore((s) => s.propertiesPanelOpen);
   const viewMode = useUIStore((s) => s.viewMode);
@@ -86,14 +90,15 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
         useUIStore.setState({
           sidebarOpen: false,
           propertiesPanelOpen: false,
-          activeSheet: ui.propertiesPanelOpen ? 'properties' : ui.sidebarOpen ? 'pages' : ui.activeSheet,
+          activeSheet: ui.propertiesPanelOpen ? 'properties' : ui.sidebarOpen ? ui.navigator : ui.activeSheet,
         });
       } else {
         useUIStore.setState({
           activeSheet: null,
           propertiesPanelOpen: ui.propertiesPanelOpen || ui.activeSheet === 'properties',
           sidebarOpen: (!wide.matches && (ui.propertiesPanelOpen || ui.activeSheet === 'properties'))
-            ? false : ui.sidebarOpen || ui.activeSheet === 'pages',
+            ? false : ui.sidebarOpen || ui.activeSheet === 'pages' || ui.activeSheet === 'objects',
+          navigator: ui.activeSheet === 'pages' || ui.activeSheet === 'objects' ? ui.activeSheet : ui.navigator,
         });
       }
     };
@@ -149,8 +154,10 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
     const edit = useHistoryStore.getState()[direction]();
     if (!edit) return;
 
+    const editor = useEditorStore.getState();
+    restoreIds.current = edit.pageIndex === editor.currentPageIndex ? editor.selectedIds : [];
     usePdfStore.getState().updateCanvasState(edit.pageIndex, direction === 'undo' ? edit.before : edit.after);
-    useEditorStore.setState({ currentPageIndex: edit.pageIndex, selectedElementId: null });
+    useEditorStore.setState({ currentPageIndex: edit.pageIndex, selectedIds: [], selectionBounds: null, selectionBusy: false });
     setHistoryRestore((revision) => revision + 1);
   }, [dialog, sessionId]);
 
@@ -212,54 +219,12 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
     }
   };
 
-  // Handle signature placement
-  const handleSignaturePlace = useCallback(
-    async (dataUrl: string) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const center = canvas.getVpCenter();
-      
-      const { createImageElement } = await import('@/lib/canvas/elements');
-      const imgElement = await createImageElement(dataUrl, center.x, center.y, 200);
-      if (canvasRef.current !== canvas || usePdfStore.getState().sessionId !== sessionId ||
-          useEditorStore.getState().currentPageIndex !== currentPageIndex) return;
-      
-      // Fabric expects originX and originY to be center for correct placement if we pass center coordinates
-      imgElement.set({ originX: 'center', originY: 'center' });
-      
-      canvas.add(imgElement);
-      canvas.setActiveObject(imgElement);
-      canvas.renderAll();
-
-      commitCanvasEdit(canvas, sessionId, currentPageIndex);
-      addToast({ type: 'success', message: 'Signature placed!' });
-    },
-    [currentPageIndex, sessionId, addToast]
-  );
-
-  // Handle image stamp placement
-  const handleImagePlace = useCallback(
-    async (dataUrl: string) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const center = canvas.getVpCenter();
-
-      const { createImageElement } = await import('@/lib/canvas/elements');
-      const imgElement = await createImageElement(dataUrl, center.x, center.y, 300);
-      if (canvasRef.current !== canvas || usePdfStore.getState().sessionId !== sessionId ||
-          useEditorStore.getState().currentPageIndex !== currentPageIndex) return;
-      
-      imgElement.set({ originX: 'center', originY: 'center' });
-
-      canvas.add(imgElement);
-      canvas.setActiveObject(imgElement);
-      canvas.renderAll();
-
-      commitCanvasEdit(canvas, sessionId, currentPageIndex);
-      addToast({ type: 'success', message: 'Image placed!' });
-    },
-    [currentPageIndex, sessionId, addToast]
-  );
+  const preparePlacement = (kind: 'Image' | 'Signature', dataUrl: string, opacity = 1) => {
+    if (usePdfStore.getState().sessionId !== sessionId) return;
+    useEditorStore.setState({ activeTool: 'select', pendingPlacement: { kind, dataUrl, opacity } });
+    useUIStore.setState({ propertiesPanelOpen: false, activeSheet: null });
+    if (window.innerWidth >= 768) document.getElementById('editor-document')?.focus({ preventScroll: true });
+  };
 
   // Keyboard shortcut: Ctrl+Z, Ctrl+Y
   useEffect(() => {
@@ -277,18 +242,19 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleUndo, handleRedo]);
 
-  const panel = tools[activeTool].panel;
-  const panelTitle = panel === 'defaults' ? 'Tool options' : tools[activeTool].label;
+  const panel = hasSelection && activeTool === 'select' ? 'selection' : tools[activeTool].panel;
+  const panelTitle = panel === 'selection' ? 'Selection properties' : panel === 'defaults' ? 'Tool options' : tools[activeTool].label;
   const closeToolPanel = () => {
     useUIStore.setState({ propertiesPanelOpen: false });
-    document.querySelector<HTMLElement>('[data-tool-options]')?.focus();
+    document.querySelector<HTMLElement>('[data-selection-properties], [data-tool-options]')?.focus();
   };
   const renderPanel = (compact: boolean) => {
+    if (panel === 'selection') return <ObjectInspector />;
     if (panel === 'signature') {
       const initialTab = activeTool === 'signature-type' ? 'type' : activeTool === 'signature-upload' ? 'upload' : 'draw';
-      return <SignaturePad key={initialTab} initialTab={initialTab} onPlace={handleSignaturePlace} />;
+      return <SignaturePad key={initialTab} initialTab={initialTab} onPlace={(dataUrl) => preparePlacement('Signature', dataUrl)} />;
     }
-    if (panel === 'image') return <ImageStamp onPlace={handleImagePlace} />;
+    if (panel === 'image') return <ImageStamp onPlace={(dataUrl, opacity) => preparePlacement('Image', dataUrl, opacity)} />;
     return <PropertiesPanel compact={compact} />;
   };
 
@@ -360,9 +326,16 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
 
         <main id="editor-document" aria-label="PDF document" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           <div className={`min-h-0 flex-1 flex-col overflow-hidden ${viewMode === 'scroll' ? 'hidden' : 'flex'}`}>
-            <CanvasEditor key={`${currentPageIndex}:${historyRestore}`} canvasRef={canvasRef} />
+            <CanvasEditor key={`${currentPageIndex}:${historyRestore}`} canvasRef={canvasRef} restoreIds={restoreIds} />
           </div>
           {viewMode === 'scroll' && <ScrollView />}
+          {pendingPlacement && viewMode === 'edit' && (
+            <div role="status" className="absolute left-1/2 top-2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-md border border-[var(--editor-divider)] bg-white px-2 py-1 text-sm shadow-sm">
+              <span>Place {pendingPlacement.kind.toLowerCase()} on the page</span>
+              <Button variant="ghost" size="sm" onClick={() => useEditorStore.setState({ pendingPlacement: null })}>Cancel</Button>
+            </div>
+          )}
+          <SelectionContextBar variant="desktop" />
         </main>
 
         {propertiesPanelOpen && panel && viewMode === 'edit' && (
@@ -381,12 +354,15 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
       </div>
 
       <ViewControls />
-      <SelectionContextBar />
+      <SelectionContextBar variant="phone" />
       <BottomToolbar />
 
       <Sheet open={activeSheet === 'properties' && viewMode === 'edit' && !!panel}
         onOpenChange={(open) => { if (!open && useUIStore.getState().activeSheet === 'properties') setActiveSheet(null); }}>
-        <SheetContent side="bottom" className="workspace-surface md:hidden max-h-[70dvh] overflow-auto rounded-t-xl border-none bg-white pb-[env(safe-area-inset-bottom)]">
+        <SheetContent side="bottom" finalFocus={() => {
+          if (useEditorStore.getState().pendingPlacement) return document.getElementById('editor-document');
+          return document.querySelector<HTMLElement>('[data-phone-properties]') ?? document.getElementById('editor-document');
+        }} className="workspace-surface md:hidden max-h-[70dvh] overflow-auto rounded-t-xl border-none bg-white pb-[env(safe-area-inset-bottom)]">
           <SheetTitle className="sr-only">{panelTitle}</SheetTitle>
           {panel && renderPanel(true)}
         </SheetContent>

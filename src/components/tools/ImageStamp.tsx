@@ -9,7 +9,7 @@ import { Sparkles, ImagePlus, Loader2 } from 'lucide-react';
 import { useToastStore } from '@/components/ui/ToastProvider';
 
 interface ImageStampProps {
-  onPlace: (dataUrl: string) => void;
+  onPlace: (dataUrl: string, opacity: number) => void;
 }
 
 export default function ImageStamp({ onPlace }: ImageStampProps) {
@@ -70,7 +70,7 @@ export default function ImageStamp({ onPlace }: ImageStampProps) {
 
   const handlePlace = () => {
     if (imageDataUrl) {
-      onPlace(imageDataUrl);
+      onPlace(imageDataUrl, opacity);
     }
   };
 

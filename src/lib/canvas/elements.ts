@@ -152,8 +152,10 @@ export async function createShape(
         strokeDashArray: dashArray,
       });
       const triangle = new fabric.Triangle({
-        left: lineLen,
-        top: -8,
+        left: lineLen - 6,
+        top: 0,
+        originX: 'center',
+        originY: 'center',
         width: 16,
         height: 16,
         fill: options.stroke,
@@ -214,7 +216,7 @@ export async function createImageElement(
 ): Promise<import('fabric').FabricImage> {
   const fabric = await import('fabric');
   
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const imgElement = new Image();
     imgElement.crossOrigin = 'anonymous';
     imgElement.onload = () => {
@@ -232,6 +234,7 @@ export async function createImageElement(
       });
       resolve(fabricImg);
     };
+    imgElement.onerror = () => reject(new Error('Could not decode the image.'));
     imgElement.src = dataUrl;
   });
 }
