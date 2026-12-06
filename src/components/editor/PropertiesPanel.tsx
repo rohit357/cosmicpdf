@@ -445,10 +445,10 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
           <div className="w-8 h-8 bg-[#DC2626]/10 rounded-lg flex items-center justify-center">
             <span className="text-lg">🔒</span>
           </div>
-          <span className="text-sm font-medium text-white">Redact Content</span>
+          <span className="text-sm font-medium text-white">Cover area</span>
         </div>
         <p className="text-xs text-[#64748B] leading-relaxed">
-          Click anywhere on the PDF to place a black redaction box. Resize and position it to cover sensitive content. The redacted area will be permanently blacked out on export.
+          Place and resize a black rectangle to cover part of the page visually. Original-file tools use the uncovered PDF. This tool does not remove source content.
         </p>
       </div>
       <div className="text-xs text-[#475569] text-center">
@@ -466,7 +466,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       case 'pen': return 'Pen Tool';
       case 'eraser': return 'Eraser';
       case 'rectangle': case 'circle': case 'ellipse': case 'line': case 'arrow': return 'Shape Properties';
-      case 'redact': return 'Redact Tool';
+      case 'redact': return 'Cover area';
       case 'signature-draw': case 'signature-type': case 'signature-upload': return 'Signature';
       case 'image-stamp': return 'Image Stamp';
       case 'bg-remove': return 'Background Removal';
@@ -538,7 +538,16 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       case 'watermark':
       case 'img-to-pdf':
       case 'pdf-to-img':
-        return <FileToolsPanel />;
+        return (
+          <>
+            {activeTool !== 'img-to-pdf' && (
+              <p className="mb-3 text-sm text-[#CBD5E1]">
+                Uses the original PDF. Downloaded copies exclude marks added in this tab.
+              </p>
+            )}
+            <FileToolsPanel />
+          </>
+        );
       default:
         return (
           <div className="space-y-4">

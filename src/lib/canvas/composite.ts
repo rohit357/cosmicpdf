@@ -68,6 +68,6 @@ export async function compositePage(
 
     return blobUrl;
   } finally {
-    staticCanvas.dispose();
+    await staticCanvas.dispose();
   }
 }

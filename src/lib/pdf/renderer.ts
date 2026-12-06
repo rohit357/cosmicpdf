@@ -77,11 +77,13 @@ function canvasToObjectURL(
  * responsible for revoking them (see the PDF store).
  */
 export async function renderPDFProgressive(
-  pdfBytes: ArrayBuffer,
+  pdfBytes: ArrayBuffer | Uint8Array,
   options: {
     onPage: (page: PDFPageData, total: number) => void | Promise<void>;
     scale?: number;
     thumbnailScale?: number;
+    startIndex?: number;
+    signal?: AbortSignal;
   }
 ): Promise<void> {
   const pdfjs = await getPdfjs();
@@ -89,45 +91,59 @@ export async function renderPDFProgressive(
   const thumbScale = options.thumbnailScale ?? 0.3;
 
   // Create a fresh copy to avoid detached/shared buffer issues
-  const bytesCopy = new Uint8Array(pdfBytes).slice();
-  const doc = await pdfjs.getDocument({ data: bytesCopy }).promise;
+  const bytesCopy = pdfBytes instanceof Uint8Array ? pdfBytes.slice() : new Uint8Array(pdfBytes.slice(0));
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const loadingTask = pdfjs.getDocument({ data: bytesCopy });
+  let destruction: Promise<void> | undefined;
+  const destroy = () => {
+    destruction ??= loadingTask.destroy();
+    return destruction;
+  };
+  const abort = () => { void destroy().catch(() => {}); };
+  signal?.addEventListener('abort', abort, { once: true });
 
   try {
-    for (let i = 0; i < doc.numPages; i++) {
-      const page = await doc.getPage(i + 1); // pdfjs is 1-indexed
+    const doc = await loadingTask.promise;
+    for (let i = options.startIndex ?? 0; i < doc.numPages; i++) {
+      signal?.throwIfAborted();
+      const page = await doc.getPage(i + 1);
       const viewport = page.getViewport({ scale });
       const thumbViewport = page.getViewport({ scale: thumbScale });
 
-      // Render full-size page
       const canvas = document.createElement('canvas');
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       await renderPageToCanvas(page, canvas, viewport);
       const imageDataUrl = await canvasToObjectURL(canvas);
+      let thumbnailDataUrl: string | undefined;
+      try {
+        signal?.throwIfAborted();
+        const thumbCanvas = document.createElement('canvas');
+        thumbCanvas.width = thumbViewport.width;
+        thumbCanvas.height = thumbViewport.height;
+        await renderPageToCanvas(page, thumbCanvas, thumbViewport);
+        thumbnailDataUrl = await canvasToObjectURL(thumbCanvas);
+        signal?.throwIfAborted();
 
-      // Render thumbnail
-      const thumbCanvas = document.createElement('canvas');
-      thumbCanvas.width = thumbViewport.width;
-      thumbCanvas.height = thumbViewport.height;
-      await renderPageToCanvas(page, thumbCanvas, thumbViewport);
-      const thumbnailDataUrl = await canvasToObjectURL(thumbCanvas);
-
-      page.cleanup();
-
-      await options.onPage(
-        {
+        await options.onPage({
           pageIndex: i,
           imageDataUrl,
           width: viewport.width,
           height: viewport.height,
           thumbnailDataUrl,
-        },
-        doc.numPages
-      );
+        }, doc.numPages);
+      } catch (error) {
+        URL.revokeObjectURL(imageDataUrl);
+        if (thumbnailDataUrl) URL.revokeObjectURL(thumbnailDataUrl);
+        throw error;
+      } finally {
+        page.cleanup();
+      }
     }
   } finally {
-    // Release pdf.js worker resources for this render pass
-    doc.destroy();
+    signal?.removeEventListener('abort', abort);
+    await destroy();
   }
 }
 

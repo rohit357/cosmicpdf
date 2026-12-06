@@ -3,9 +3,9 @@
 import { useCallback } from 'react';
 import { useEditorStore } from '@/store/editorStore';
 import { usePdfStore } from '@/store/pdfStore';
-import { useHistoryStore } from '@/store/historyStore';
 import { useUIStore } from '@/store/uiStore';
-import { getActiveCanvas } from '@/lib/canvas/canvasRegistry';
+import { commitCanvasEdit, finishCanvasTextEditing, getActiveCanvas } from '@/lib/canvas/canvasRegistry';
+import { deleteSelectedObject, duplicateSelectedObject } from '@/lib/canvas/fabricManager';
 import { Trash2, Copy, Check } from 'lucide-react';
 
 /**
@@ -14,37 +14,29 @@ import { Trash2, Copy, Check } from 'lucide-react';
  * delete a selected object. Docked above the bottom toolbar — no floating
  * positioning math, no collision with fabric handles.
  *
- * All actions run through the existing canvas helpers and the same
- * updateCanvasState + pushSnapshot save path used everywhere else.
+ * Selection edits share the canvas transaction path.
  */
 export default function SelectionContextBar() {
   const selectedElementId = useEditorStore((s) => s.selectedElementId);
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex);
   const viewMode = useUIStore((s) => s.viewMode);
 
-  const saveState = useCallback(() => {
-    const canvas = getActiveCanvas();
-    if (!canvas) return;
-    const json = JSON.stringify(canvas.toJSON());
-    usePdfStore.getState().updateCanvasState(currentPageIndex, json);
-    useHistoryStore.getState().pushSnapshot(currentPageIndex, json);
-  }, [currentPageIndex]);
+  const sessionId = usePdfStore((s) => s.sessionId);
 
-  const handleDelete = useCallback(async () => {
+  const handleDelete = useCallback(() => {
     const canvas = getActiveCanvas();
     if (!canvas) return;
-    const { deleteSelectedObject } = await import('@/lib/canvas/fabricManager');
+    finishCanvasTextEditing();
     deleteSelectedObject(canvas);
-    saveState();
-  }, [saveState]);
+    commitCanvasEdit(canvas, sessionId, currentPageIndex);
+  }, [sessionId, currentPageIndex]);
 
   const handleDuplicate = useCallback(async () => {
     const canvas = getActiveCanvas();
     if (!canvas) return;
-    const { duplicateSelectedObject } = await import('@/lib/canvas/fabricManager');
-    const duplicated = await duplicateSelectedObject(canvas);
-    if (duplicated) saveState();
-  }, [saveState]);
+    finishCanvasTextEditing();
+    if (await duplicateSelectedObject(canvas)) commitCanvasEdit(canvas, sessionId, currentPageIndex);
+  }, [sessionId, currentPageIndex]);
 
   const handleDone = useCallback(() => {
     const canvas = getActiveCanvas();

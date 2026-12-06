@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import type { PDFPageData } from '@/types';
+import { useEditorStore } from './editorStore';
+import { useHistoryStore } from './historyStore';
+import { useUIStore } from './uiStore';
 
 /**
  * Release any blob object URLs held by rendered pages. Page images are created
@@ -15,6 +18,7 @@ function revokePageURLs(pages: PDFPageData[]): void {
 }
 
 interface PDFState {
+  sessionId: number;
   fileName: string | null;
   pdfBytes: Uint8Array | null;
   pageCount: number;
@@ -23,47 +27,61 @@ interface PDFState {
   canvasStates: Record<number, string>;
 
   setFile: (name: string, bytes: Uint8Array) => void;
-  setPages: (pages: PDFPageData[]) => void;
-  addPage: (page: PDFPageData) => void;
-  setPageCount: (count: number) => void;
-  updateCanvasState: (pageIndex: number, json: string) => void;
+  addPage: (sessionId: number, page: PDFPageData, total: number) => void;
+  updateCanvasState: (pageIndex: number, json: string | undefined) => void;
   reset: () => void;
 }
 
-export const usePdfStore = create<PDFState>((set) => ({
+const emptyDocument = {
   fileName: null,
   pdfBytes: null,
   pageCount: 0,
   pages: [],
   canvasStates: {},
+};
 
-  setFile: (name, bytes) => set({ fileName: name, pdfBytes: bytes }),
-  setPages: (pages) =>
-    set((state) => {
-      // Replacing the page set: release URLs from the pages being discarded.
-      revokePageURLs(state.pages);
-      return { pages, pageCount: pages.length };
-    }),
-  // Append a single rendered page (used by progressive rendering).
-  addPage: (page) =>
-    set((state) => {
-      const pages = [...state.pages, page];
-      return { pages, pageCount: pages.length };
-    }),
-  setPageCount: (count) => set({ pageCount: count }),
+function resetDocumentControls() {
+  useHistoryStore.getState().clear();
+  useEditorStore.setState({
+    activeTool: 'select',
+    selectedElementId: null,
+    currentPageIndex: 0,
+    zoom: 1,
+    signatureDataUrl: null,
+    imageDataUrl: null,
+  });
+  useUIStore.setState({ viewMode: 'edit', activeSheet: null });
+}
+
+export const usePdfStore = create<PDFState>((set, get) => ({
+  ...emptyDocument,
+  sessionId: 0,
+
+  setFile: (fileName, pdfBytes) => {
+    const previous = get();
+    resetDocumentControls();
+    set({ ...emptyDocument, sessionId: previous.sessionId + 1, fileName, pdfBytes });
+    revokePageURLs(previous.pages);
+  },
+  addPage: (sessionId, page, total) => {
+    const state = get();
+    if (state.sessionId !== sessionId || page.pageIndex !== state.pages.length) {
+      revokePageURLs([page]);
+      return;
+    }
+    set({ pages: [...state.pages, page], pageCount: total });
+  },
   updateCanvasState: (pageIndex, json) =>
-    set((state) => ({
-      canvasStates: { ...state.canvasStates, [pageIndex]: json },
-    })),
-  reset: () =>
     set((state) => {
-      revokePageURLs(state.pages);
-      return {
-        fileName: null,
-        pdfBytes: null,
-        pageCount: 0,
-        pages: [],
-        canvasStates: {},
-      };
+      const canvasStates = { ...state.canvasStates };
+      if (json === undefined) delete canvasStates[pageIndex];
+      else canvasStates[pageIndex] = json;
+      return { canvasStates };
     }),
+  reset: () => {
+    const previous = get();
+    resetDocumentControls();
+    set({ ...emptyDocument, sessionId: previous.sessionId + 1 });
+    revokePageURLs(previous.pages);
+  },
 }));

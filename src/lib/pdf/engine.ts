@@ -391,16 +391,23 @@ export async function exportAnnotatedPDF(
   pageImages: string[],
   pageDimensions?: { width: number; height: number }[]
 ): Promise<Uint8Array> {
+  return exportPDFWithPageImages(pageImages.map((dataUrl, index) => ({
+    png: Uint8Array.from(atob(dataUrl.split(',')[1]), (c) => c.charCodeAt(0)),
+    dimensions: pageDimensions?.[index],
+  })));
+}
+
+export async function exportPDFWithPageImages(
+  pages: AsyncIterable<{ png: Uint8Array; dimensions?: { width: number; height: number } }> |
+    Iterable<{ png: Uint8Array; dimensions?: { width: number; height: number } }>,
+): Promise<Uint8Array> {
   const { PDFDocument } = await getPdfLib();
   const doc = await PDFDocument.create();
 
-  for (let i = 0; i < pageImages.length; i++) {
-    const base64Data = pageImages[i].split(',')[1];
-    const imageBytes = Uint8Array.from(atob(base64Data), (c) => c.charCodeAt(0));
-    const image = await doc.embedPng(imageBytes);
-
-    const width = pageDimensions?.[i]?.width ?? image.width;
-    const height = pageDimensions?.[i]?.height ?? image.height;
+  for await (const { png, dimensions } of pages) {
+    const image = await doc.embedPng(png);
+    const width = dimensions?.width ?? image.width;
+    const height = dimensions?.height ?? image.height;
     const page = doc.addPage([width, height]);
     page.drawImage(image, {
       x: 0,

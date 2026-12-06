@@ -16,6 +16,7 @@ import { Loader2, ArrowUpDown, Trash2, ChevronUp, ChevronDown } from 'lucide-rea
 export default function FileToolsPanel() {
   const activeTool = useEditorStore((s) => s.activeTool);
   const pdfBytes = usePdfStore((s) => s.pdfBytes);
+  const sessionId = usePdfStore((s) => s.sessionId);
   const fileName = usePdfStore((s) => s.fileName);
   const pageCount = usePdfStore((s) => s.pageCount);
   const pages = usePdfStore((s) => s.pages);
@@ -63,6 +64,7 @@ export default function FileToolsPanel() {
     setIsProcessing(true);
     try {
       const result = await operation();
+      if (usePdfStore.getState().sessionId !== sessionId) return;
       if (Array.isArray(result)) {
         result.forEach((resBytes, index) => {
           downloadPDF(resBytes, `${fileName?.replace('.pdf', '')}-${defaultName}-${index + 1}.pdf`);
@@ -86,6 +88,7 @@ export default function FileToolsPanel() {
     try {
       const newBytes = new Uint8Array(await file.arrayBuffer());
       const merged = await mergePDFs([pdfBytes, newBytes]);
+      if (usePdfStore.getState().sessionId !== sessionId) return;
       downloadPDF(merged, `${fileName?.replace('.pdf', '')}-merged.pdf`);
       addToast({ type: 'success', message: 'PDFs merged successfully!' });
     } catch {
@@ -434,6 +437,7 @@ export default function FileToolsPanel() {
                     arr.push({ dataUrl, width: dims.width, height: dims.height });
                   }
                   const pdfBuf = await imagesToPDF(arr);
+                  if (usePdfStore.getState().sessionId !== sessionId) return;
                   downloadPDF(pdfBuf, 'converted-images.pdf');
                   addToast({ type: 'success', message: 'Images converted to PDF!' });
                 } catch (err) {
@@ -457,7 +461,7 @@ export default function FileToolsPanel() {
       return (
         <div className="space-y-4">
           <p className="text-sm text-[#94A3B8] leading-relaxed">
-            Download your current PDF pages as images.
+            Download the original PDF pages as images.
           </p>
           <Button 
             className="w-full bg-[#10B981] hover:bg-[#059669] text-white"
@@ -472,22 +476,27 @@ export default function FileToolsPanel() {
                 // detach it, which would corrupt the shared store bytes used by
                 // later operations (compress/inflate/export).
                 const loadingTask = getDocument({ data: pdfBytes.slice() });
-                const pdf = await loadingTask.promise;
-                for (let i = 1; i <= pdf.numPages; i++) {
-                  const page = await pdf.getPage(i);
-                  const viewport = page.getViewport({ scale: 2.0 });
-                  const c = document.createElement('canvas');
-                  c.width = viewport.width;
-                  c.height = viewport.height;
-                  await page.render({ canvasContext: c.getContext('2d')!, viewport }).promise;
+                try {
+                  const pdf = await loadingTask.promise;
+                  for (let i = 1; i <= pdf.numPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const viewport = page.getViewport({ scale: 2.0 });
+                    const c = document.createElement('canvas');
+                    c.width = viewport.width;
+                    c.height = viewport.height;
+                    await page.render({ canvasContext: c.getContext('2d')!, viewport }).promise;
                   
-                  const link = document.createElement('a');
-                  link.href = c.toDataURL('image/png');
-                  link.download = `${fileName?.replace('.pdf', '') || 'document'}-page-${i}.png`;
-                  link.click();
+                    if (usePdfStore.getState().sessionId !== sessionId) return;
+                    const link = document.createElement('a');
+                    link.href = c.toDataURL('image/png');
+                    link.download = `${fileName?.replace('.pdf', '') || 'document'}-page-${i}.png`;
+                    link.click();
                   
-                  // Small delay to prevent browser crash/blocking on multiple downloads
-                  await new Promise((r) => setTimeout(r, 200));
+                    // Small delay to prevent browser crash/blocking on multiple downloads
+                    await new Promise((r) => setTimeout(r, 200));
+                  }
+                } finally {
+                  await loadingTask.destroy();
                 }
                 addToast({ type: 'success', message: 'Pages downloaded!' });
               } catch (err) {

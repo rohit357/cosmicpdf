@@ -9,10 +9,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { deletePages, downloadPDF } from '@/lib/pdf/engine';
+import { finishCanvasTextEditing } from '@/lib/canvas/canvasRegistry';
 
 export default function PageStrip() {
   const pages = usePdfStore((s) => s.pages);
   const pdfBytes = usePdfStore((s) => s.pdfBytes);
+  const pageCount = usePdfStore((s) => s.pageCount);
+  const sessionId = usePdfStore((s) => s.sessionId);
   const fileName = usePdfStore((s) => s.fileName);
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex);
   const setCurrentPage = useEditorStore((s) => s.setCurrentPage);
@@ -20,18 +23,25 @@ export default function PageStrip() {
 
   if (pages.length === 0) return null;
 
+  const goToPage = (index: number) => {
+    if (index === currentPageIndex) return;
+    finishCanvasTextEditing();
+    setCurrentPage(index);
+  };
+
   const handleDeletePage = async (pageIdx: number) => {
     if (!pdfBytes) return;
-    if (pages.length <= 1) {
+    if (pageCount <= 1) {
       addToast({ type: 'warning', message: 'Cannot delete the only page.' });
       return;
     }
     try {
       const result = await deletePages(pdfBytes, [pageIdx]);
+      if (usePdfStore.getState().sessionId !== sessionId) return;
       downloadPDF(result, `${fileName?.replace('.pdf', '') || 'document'}-page-removed.pdf`);
       addToast({
         type: 'success',
-        message: `Downloaded a copy without page ${pageIdx + 1}. The open document is unchanged.`,
+        message: `Download started for an original-PDF copy without page ${pageIdx + 1}.`,
       });
     } catch {
       addToast({ type: 'error', message: 'Failed to delete page.' });
@@ -46,7 +56,7 @@ export default function PageStrip() {
         size="icon"
         className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 ml-2"
         disabled={currentPageIndex === 0}
-        onClick={() => setCurrentPage(currentPageIndex - 1)}
+        onClick={() => goToPage(currentPageIndex - 1)}
         aria-label="Previous page"
       >
         <ChevronLeft className="w-4 h-4" />
@@ -62,7 +72,7 @@ export default function PageStrip() {
                   <button> is invalid HTML and breaks hydration). */}
               <div className="relative shrink-0 h-[76px] group">
                 <TooltipTrigger
-                    onClick={() => setCurrentPage(index)}
+                    onClick={() => goToPage(index)}
                     className={`
                       block h-full rounded-lg overflow-hidden transition-all duration-200
                       ${currentPageIndex === index
@@ -89,15 +99,15 @@ export default function PageStrip() {
                     </div>
                 </TooltipTrigger>
                 {/* Delete button on hover */}
-                {pages.length > 1 && (
+                {pageCount > 1 && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       handleDeletePage(index);
                     }}
                     className="absolute top-0.5 right-0.5 w-5 h-5 pointer-coarse:w-7 pointer-coarse:h-7 bg-[#DC2626] rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity hover:bg-[#B91C1C] z-10"
-                    title={`Download a copy without page ${index + 1}`}
-                    aria-label={`Download a copy without page ${index + 1}`}
+                    title={`Download an original-PDF copy without page ${index + 1} or any editor marks`}
+                    aria-label={`Download an original-PDF copy without page ${index + 1} or any editor marks`}
                   >
                     <Trash2 className="w-2.5 h-2.5 pointer-coarse:w-3.5 pointer-coarse:h-3.5 text-white" />
                   </button>
@@ -116,7 +126,7 @@ export default function PageStrip() {
         size="icon"
         className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 mr-2"
         disabled={currentPageIndex >= pages.length - 1}
-        onClick={() => setCurrentPage(currentPageIndex + 1)}
+        onClick={() => goToPage(currentPageIndex + 1)}
         aria-label="Next page"
       >
         <ChevronRight className="w-4 h-4" />
@@ -124,7 +134,7 @@ export default function PageStrip() {
 
       {/* Page counter */}
       <div className="shrink-0 text-xs text-[#64748B] font-medium mr-4">
-        {currentPageIndex + 1} / {pages.length}
+        {currentPageIndex + 1} / {pageCount}
       </div>
     </div>
   );

@@ -42,7 +42,8 @@ export default function ScrollView() {
         try {
           const url = await compositePage(page, json);
           if (cancelled) {
-            if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+            URL.revokeObjectURL(url);
+            owned.forEach((previous) => URL.revokeObjectURL(previous));
             return;
           }
           next[page.pageIndex] = url;

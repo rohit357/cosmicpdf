@@ -14,21 +14,24 @@ import {
 import { useRef, useCallback, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { hasPropertiesContent } from '@/lib/editor/toolPanels';
+import { commitCanvasEdit, finishCanvasTextEditing, getActiveCanvas } from '@/lib/canvas/canvasRegistry';
+import { clearCanvasObjects } from '@/lib/canvas/fabricManager';
 
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
 interface ToolbarProps {
   onExport: () => void;
+  onOpen: (name: string, bytes: Uint8Array) => void;
   onUndo: () => void;
   onRedo: () => void;
 }
 
-export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
+export default function Toolbar({ onExport, onOpen, onUndo, onRedo }: ToolbarProps) {
   const activeTool = useEditorStore((s) => s.activeTool);
   const zoom = useEditorStore((s) => s.zoom);
   const setZoom = useEditorStore((s) => s.setZoom);
   const fileName = usePdfStore((s) => s.fileName);
-  const setFile = usePdfStore((s) => s.setFile);
+  const openRequest = useRef(0);
   const canUndo = useHistoryStore((s) => s.undoStack.length > 0);
   const canRedo = useHistoryStore((s) => s.redoStack.length > 0);
   const setActiveSheet = useUIStore((s) => s.setActiveSheet);
@@ -44,6 +47,8 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      e.target.value = '';
+      const request = ++openRequest.current;
       if (file.type !== 'application/pdf') {
         addToast({ type: 'error', message: 'Please upload a PDF file.' });
         return;
@@ -52,11 +57,14 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
         addToast({ type: 'error', message: 'File too large. Maximum size is 100MB.' });
         return;
       }
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      setFile(file.name, bytes);
-      addToast({ type: 'success', message: `Loaded: ${file.name}` });
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (request === openRequest.current) onOpen(file.name, bytes);
+      } catch {
+        if (request === openRequest.current) addToast({ type: 'error', message: 'Couldn’t read this PDF.' });
+      }
     },
-    [setFile, addToast]
+    [onOpen, addToast]
   );
 
   // Close menu on outside click
@@ -75,7 +83,7 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
   // Ctrl+S shortcut
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      if (!e.defaultPrevented && !e.isComposing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         onExport();
       }
@@ -84,19 +92,15 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onExport]);
 
-  const handleClearAnnotations = async () => {
-    const { getActiveCanvas } = await import('@/lib/canvas/canvasRegistry');
+  const handleClearAnnotations = () => {
     const canvas = getActiveCanvas();
     if (canvas) {
-      const { clearCanvasObjects, setCanvasBackground } = await import('@/lib/canvas/fabricManager');
+      finishCanvasTextEditing();
+      const { sessionId } = usePdfStore.getState();
+      const { currentPageIndex } = useEditorStore.getState();
       clearCanvasObjects(canvas);
-      const pages = usePdfStore.getState().pages;
-      const idx = useEditorStore.getState().currentPageIndex;
-      if (pages[idx]) {
-        await setCanvasBackground(canvas, pages[idx].imageDataUrl, pages[idx].width, pages[idx].height);
-      }
-      usePdfStore.getState().updateCanvasState(idx, JSON.stringify(canvas.toJSON()));
-      addToast({ type: 'info', message: 'Annotations cleared.' });
+      commitCanvasEdit(canvas, sessionId, currentPageIndex);
+      addToast({ type: 'info', message: `Cleared marks on page ${currentPageIndex + 1}.` });
     }
     setShowMoreMenu(false);
   };
@@ -107,6 +111,7 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
       <div className="flex items-center gap-1.5 md:gap-3 min-w-0">
         <Link
           href="/"
+          onClick={finishCanvasTextEditing}
           className="inline-flex items-center justify-center h-8 w-8 rounded-md text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors shrink-0"
           title="Back to home"
           aria-label="Back to home"
@@ -162,6 +167,7 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
           size="icon"
           className="h-7 w-7 md:h-8 md:w-8 pointer-coarse:h-11 pointer-coarse:w-11"
           onClick={() => {
+            finishCanvasTextEditing();
             setActiveSheet(null);
             setViewMode(viewMode === 'edit' ? 'scroll' : 'edit');
           }}
@@ -185,6 +191,7 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
           onClick={onExport}
           className="bg-[#DC2626] hover:bg-[#B91C1C] text-white h-7 md:h-8 px-2.5 md:px-4 text-xs md:text-sm rounded-lg"
           title="Export PDF (Ctrl+S)"
+          aria-label="Export PDF"
         >
           <Download className="w-3 h-3 md:w-3.5 md:h-3.5 mr-1" />
           <span className="hidden sm:inline">Download</span>
@@ -234,7 +241,7 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
                 <Upload className="w-4 h-4 text-[#64748B]" /> Open Another PDF
               </button>
               <button onClick={handleClearAnnotations} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-[#DC2626] hover:bg-red-50 transition-colors">
-                <Trash2 className="w-4 h-4" /> Clear All Annotations
+                <Trash2 className="w-4 h-4" /> Clear marks on this page
               </button>
               <div className="h-px bg-[#E2E8F0] my-1" />
               <button onClick={() => { setShowShortcuts(true); setShowMoreMenu(false); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-[#0F172A] hover:bg-[#F8FAFC] transition-colors">
@@ -253,7 +260,7 @@ export default function Toolbar({ onExport, onUndo, onRedo }: ToolbarProps) {
             <div className="space-y-3">
               {[
                 ['Ctrl + Z', 'Undo'],
-                ['Ctrl + Y', 'Redo'],
+                ['Ctrl + Shift + Z / Ctrl + Y', 'Redo'],
                 ['Ctrl + S', 'Export/Download PDF'],
                 ['Delete', 'Delete selected object'],
                 ['Backspace', 'Delete selected object'],

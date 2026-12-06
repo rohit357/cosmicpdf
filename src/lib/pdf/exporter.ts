@@ -3,7 +3,46 @@
 // Canvas-to-image export strategy per PRD Section 5.2
 // ==========================================
 
-import { exportAnnotatedPDF, downloadPDF } from './engine';
+import { exportAnnotatedPDF, exportPDFWithPageImages, downloadPDF } from './engine';
+import { DEFAULT_RENDER_SCALE } from './renderer';
+import { compositePage } from '@/lib/canvas/composite';
+import type { PDFPageData } from '@/types';
+
+export async function exportFlattenedPDF(
+  pages: readonly PDFPageData[],
+  canvasStates: Readonly<Record<number, string>>,
+  expectedPageCount: number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  if (!expectedPageCount || pages.length !== expectedPageCount ||
+      pages.some((page, index) => page.pageIndex !== index)) {
+    throw new Error('The PDF pages are incomplete.');
+  }
+
+  async function* pageImages() {
+    for (const page of pages) {
+      signal.throwIfAborted();
+      const url = await compositePage(page, canvasStates[page.pageIndex]);
+      let png: Uint8Array;
+      try {
+        const response = await fetch(url, { signal });
+        if (!response.ok) throw new Error(`Could not read page ${page.pageIndex + 1}.`);
+        png = new Uint8Array(await response.arrayBuffer());
+      } finally {
+        if (url !== page.imageDataUrl) URL.revokeObjectURL(url);
+      }
+      yield {
+        png,
+        dimensions: {
+          width: page.width / DEFAULT_RENDER_SCALE,
+          height: page.height / DEFAULT_RENDER_SCALE,
+        },
+      };
+    }
+  }
+
+  return exportPDFWithPageImages(pageImages());
+}
 
 /**
  * Export all pages from fabric canvas instances as an annotated PDF

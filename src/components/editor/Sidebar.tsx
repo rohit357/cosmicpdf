@@ -64,7 +64,7 @@ const toolGroups: ToolGroup[] = [
       { id: 'ellipse', label: 'Ellipse', icon: Circle },
       { id: 'line', label: 'Line', icon: Minus },
       { id: 'arrow', label: 'Arrow', icon: MoveRight },
-      { id: 'redact', label: 'Redact', icon: EyeOff },
+      { id: 'redact', label: 'Cover area', icon: EyeOff },
     ],
   },
   {

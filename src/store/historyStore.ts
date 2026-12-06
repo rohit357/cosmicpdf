@@ -1,19 +1,19 @@
 import { create } from 'zustand';
 
-interface HistorySnapshot {
+interface PageEdit {
   pageIndex: number;
-  canvasJSON: string;
-  timestamp: number;
+  before: string | undefined;
+  after: string | undefined;
 }
 
 interface HistoryState {
-  undoStack: HistorySnapshot[];
-  redoStack: HistorySnapshot[];
+  undoStack: PageEdit[];
+  redoStack: PageEdit[];
   maxHistory: number;
 
-  pushSnapshot: (pageIndex: number, canvasJSON: string) => void;
-  undo: () => HistorySnapshot | null;
-  redo: () => HistorySnapshot | null;
+  recordEdit: (edit: PageEdit) => void;
+  undo: () => PageEdit | null;
+  redo: () => PageEdit | null;
   canUndo: () => boolean;
   canRedo: () => boolean;
   clear: () => void;
@@ -24,19 +24,13 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
   redoStack: [],
   maxHistory: 50,
 
-  pushSnapshot: (pageIndex, canvasJSON) =>
-    set((state) => {
-      const snapshot: HistorySnapshot = {
-        pageIndex,
-        canvasJSON,
-        timestamp: Date.now(),
-      };
-      const newStack = [...state.undoStack, snapshot];
-      if (newStack.length > state.maxHistory) {
-        newStack.shift();
-      }
-      return { undoStack: newStack, redoStack: [] };
-    }),
+  recordEdit: (edit) => {
+    if (edit.before === edit.after) return;
+    set((state) => ({
+      undoStack: [...state.undoStack, edit].slice(-state.maxHistory),
+      redoStack: [],
+    }));
+  },
 
   undo: () => {
     const state = get();

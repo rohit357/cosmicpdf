@@ -147,6 +147,11 @@ export default function HomePage() {
       setIsLoading(true);
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (Object.keys(usePdfStore.getState().canvasStates).length > 0 &&
+            !window.confirm('Open another PDF and discard the marks in the current document?')) {
+          setIsLoading(false);
+          return;
+        }
         setFile(file.name, bytes);
         router.push('/editor');
       } catch {
@@ -267,7 +272,11 @@ export default function HomePage() {
               ref={fileInputRef}
               type="file"
               accept="application/pdf"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) handleFile(file);
+              }}
               className="hidden"
             />
             <div

@@ -8,10 +8,13 @@ import { useHistoryStore } from '@/store/historyStore';
 import { useUIStore } from '@/store/uiStore';
 import { useToastStore } from '@/components/ui/ToastProvider';
 import { ToastContainer } from '@/components/ui/toast-container';
-import { renderPDFProgressive, DEFAULT_RENDER_SCALE } from '@/lib/pdf/renderer';
-import { exportAnnotatedPDF, downloadPDF } from '@/lib/pdf/engine';
+import { renderPDFProgressive } from '@/lib/pdf/renderer';
+import { downloadPDF } from '@/lib/pdf/engine';
 import dynamic from 'next/dynamic';
 import type { Canvas as FabricCanvas } from 'fabric';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { commitCanvasEdit, finishCanvasTextEditing } from '@/lib/canvas/canvasRegistry';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { SIGNATURE_TOOLS, IMAGE_TOOLS, hasPropertiesContent } from '@/lib/editor/toolPanels';
 
@@ -29,22 +32,41 @@ const ScrollView = dynamic(() => import('@/components/editor/ScrollView'), { ssr
 
 export default function EditorPage() {
   const router = useRouter();
+  const sessionId = usePdfStore((s) => s.sessionId);
+  const pdfBytes = usePdfStore((s) => s.pdfBytes);
+
+  useEffect(() => {
+    if (!pdfBytes) router.push('/');
+  }, [pdfBytes, router]);
+
+  return pdfBytes && <EditorSession key={sessionId} sessionId={sessionId} pdfBytes={pdfBytes} />;
+}
+
+function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: Uint8Array }) {
   const canvasRef = useRef<FabricCanvas | null>(null);
+  const [dialog, setDialog] = useState<'export' | 'replace' | 'export-before-replace' | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const exportJob = useRef<AbortController | null>(null);
+  const replacement = useRef<{ name: string; bytes: Uint8Array } | null>(null);
+  useEffect(() => () => exportJob.current?.abort(), []);
+
   // Background render progress: { done, total } while pages stream in, else null
   const [renderProgress, setRenderProgress] = useState<{ done: number; total: number } | null>(null);
 
-  const pdfBytes = usePdfStore((s) => s.pdfBytes);
-  const fileName = usePdfStore((s) => s.fileName);
+  const [renderAttempt, setRenderAttempt] = useState(0);
+  const [renderFailed, setRenderFailed] = useState(false);
   const addPage = usePdfStore((s) => s.addPage);
   const pages = usePdfStore((s) => s.pages);
-  const canvasStates = usePdfStore((s) => s.canvasStates);
+  const fileName = usePdfStore((s) => s.fileName);
+  const pageCount = usePdfStore((s) => s.pageCount);
+  const readyToExport = pageCount > 0 && pages.length === pageCount;
+  const exportName = `${fileName?.replace(/\.pdf$/i, '') || 'cosmic-pdf'}-flattened.pdf`;
 
   const activeTool = useEditorStore((s) => s.activeTool);
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex);
 
-  const undo = useHistoryStore((s) => s.undo);
-  const redo = useHistoryStore((s) => s.redo);
+  const [historyRestore, setHistoryRestore] = useState(0);
 
   const propertiesPanelOpen = useUIStore((s) => s.propertiesPanelOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
@@ -66,149 +88,120 @@ export default function EditorPage() {
     return () => window.removeEventListener('resize', handleResize);
   }, [setSidebarOpen]);
 
-  // Redirect if no PDF loaded
   useEffect(() => {
-    if (!pdfBytes) {
-      router.push('/');
-    }
-  }, [pdfBytes, router]);
+    const startIndex = usePdfStore.getState().pages.length;
+    const pageCount = usePdfStore.getState().pageCount;
+    if (pageCount > 0 && startIndex === pageCount) return;
 
-  // Render PDF pages on load.
-  // Pages stream in one at a time so the editor becomes usable as soon as the
-  // first page is ready; the rest render in the background. A ref guards against
-  // re-entry, since appending pages changes `pages.length` (an effect dependency).
-  const renderStartedRef = useRef(false);
-  useEffect(() => {
-    if (!pdfBytes || pages.length > 0 || renderStartedRef.current) return;
-    renderStartedRef.current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const isCurrent = () => !signal.aborted && usePdfStore.getState().sessionId === sessionId;
 
     const renderPDF = async () => {
       try {
-        // Create a fresh copy to avoid detached/shared buffer issues
-        const freshBuffer = pdfBytes.slice().buffer as ArrayBuffer;
-
-        await renderPDFProgressive(freshBuffer, {
+        // The renderer copies this view before PDF.js transfers its buffer.
+        await renderPDFProgressive(pdfBytes, {
+          startIndex,
+          signal,
           onPage: (page, total) => {
-            addPage(page);
+            addPage(sessionId, page, total);
+            if (!isCurrent()) return;
             setRenderProgress({ done: page.pageIndex + 1, total });
 
-            // Auto-fit zoom once, based on the first page width.
             if (page.pageIndex === 0) {
-              // Calculate available width = viewport - sidebar - properties panel (if open) - padding
               const isMobile = window.innerWidth < 768;
-              const sidebarW = isMobile ? 0 : 220; // sidebar hidden on mobile (M1)
-              const propsW = useUIStore.getState().propertiesPanelOpen ? 250 : 0; // check actual state
-              const padding = isMobile ? 16 : 64; // p-2 (8×2) mobile, md:p-8 (32×2) desktop
-              const available = window.innerWidth - sidebarW - propsW - padding;
-              const fitZoom = Math.min(available / page.width, 1); // never exceed 100%
-              const clampedZoom = Math.max(0.3, Math.min(1, fitZoom));
-              useEditorStore.getState().setZoom(clampedZoom);
+              const sidebarW = isMobile ? 0 : 220;
+              const propsW = useUIStore.getState().propertiesPanelOpen ? 250 : 0;
+              const padding = isMobile ? 16 : 64;
+              const fitZoom = (window.innerWidth - sidebarW - propsW - padding) / page.width;
+              useEditorStore.getState().setZoom(Math.max(0.3, Math.min(1, fitZoom)));
             }
           },
         });
-
-        addToast({ type: 'success', message: `Loaded ${usePdfStore.getState().pages.length} pages` });
+        if (isCurrent()) {
+          addToast({ type: 'success', message: `Loaded ${usePdfStore.getState().pageCount} pages` });
+        }
       } catch (error) {
+        if (!isCurrent()) return;
         console.error('Failed to render PDF:', error);
-        addToast({ type: 'error', message: 'Failed to render PDF. File may be corrupted.' });
-        renderStartedRef.current = false; // allow retry on transient failure
+        setRenderFailed(true);
       } finally {
-        setRenderProgress(null);
+        if (isCurrent()) setRenderProgress(null);
       }
     };
 
-    renderPDF();
-  }, [pdfBytes, pages.length, addPage, addToast]);
+    void renderPDF();
+    return () => controller.abort();
+  }, [sessionId, pdfBytes, renderAttempt, addPage, addToast]);
 
-  // Handle undo
-  const handleUndo = useCallback(async () => {
-    const snapshot = undo();
-    if (!snapshot || !canvasRef.current) return;
+  const applyHistory = useCallback((direction: 'undo' | 'redo') => {
+    if (dialog || usePdfStore.getState().sessionId !== sessionId) return;
+    finishCanvasTextEditing();
+    const edit = useHistoryStore.getState()[direction]();
+    if (!edit) return;
 
-    const { loadCanvasJSON, setCanvasBackground } = await import('@/lib/canvas/fabricManager');
-    await loadCanvasJSON(canvasRef.current, snapshot.canvasJSON);
+    usePdfStore.getState().updateCanvasState(edit.pageIndex, direction === 'undo' ? edit.before : edit.after);
+    useEditorStore.setState({ currentPageIndex: edit.pageIndex, selectedElementId: null });
+    setHistoryRestore((revision) => revision + 1);
+  }, [dialog, sessionId]);
 
-    const page = pages[snapshot.pageIndex];
-    if (page) {
-      await setCanvasBackground(canvasRef.current, page.imageDataUrl, page.width, page.height);
-    }
-  }, [undo, pages]);
+  const handleUndo = useCallback(() => applyHistory('undo'), [applyHistory]);
+  const handleRedo = useCallback(() => applyHistory('redo'), [applyHistory]);
 
-  // Handle redo
-  const handleRedo = useCallback(async () => {
-    const snapshot = redo();
-    if (!snapshot || !canvasRef.current) return;
+  const replaceDocument = () => {
+    if (!replacement.current) return;
+    const { name, bytes } = replacement.current;
+    replacement.current = null;
+    usePdfStore.getState().setFile(name, bytes);
+  };
 
-    const { loadCanvasJSON, setCanvasBackground } = await import('@/lib/canvas/fabricManager');
-    await loadCanvasJSON(canvasRef.current, snapshot.canvasJSON);
+  const requestOpen = (name: string, bytes: Uint8Array) => {
+    if (usePdfStore.getState().sessionId !== sessionId || exportJob.current) return;
+    finishCanvasTextEditing();
+    replacement.current = { name, bytes };
+    if (Object.keys(usePdfStore.getState().canvasStates).length > 0) setDialog('replace');
+    else replaceDocument();
+  };
 
-    const page = pages[snapshot.pageIndex];
-    if (page) {
-      await setCanvasBackground(canvasRef.current, page.imageDataUrl, page.width, page.height);
-    }
-  }, [redo, pages]);
+  const requestExport = useCallback(() => {
+    if (exportJob.current || dialog) return;
+    finishCanvasTextEditing();
+    setExportError(false);
+    setDialog('export');
+  }, [dialog]);
 
-  // Handle export
-  const handleExport = useCallback(async () => {
-    if (pages.length === 0) return;
+  const closeDialog = () => {
+    exportJob.current?.abort();
+    replacement.current = null;
+    setDialog(null);
+  };
+
+  const handleExport = async () => {
+    if (exportJob.current || !readyToExport) return;
+    finishCanvasTextEditing();
+    const revision = usePdfStore.getState();
+    if (revision.sessionId !== sessionId) return;
+    const controller = new AbortController();
+    exportJob.current = controller;
+    setExportError(false);
     setIsExporting(true);
-
     try {
-      const { exportCanvasAsPNG, setCanvasBackground, loadCanvasJSON, clearCanvasObjects } =
-        await import('@/lib/canvas/fabricManager');
-
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-
-      // Save current page state
-      const currentJSON = JSON.stringify(canvas.toJSON());
-
-      const pageImages: string[] = [];
-
-      for (let i = 0; i < pages.length; i++) {
-        // Load each page's state
-        clearCanvasObjects(canvas);
-        canvas.setDimensions({ width: pages[i].width, height: pages[i].height });
-        await setCanvasBackground(canvas, pages[i].imageDataUrl, pages[i].width, pages[i].height);
-
-        if (canvasStates[i]) {
-          await loadCanvasJSON(canvas, canvasStates[i]);
-          await setCanvasBackground(canvas, pages[i].imageDataUrl, pages[i].width, pages[i].height);
-        }
-
-        const dataUrl = exportCanvasAsPNG(canvas);
-        pageImages.push(dataUrl);
-      }
-
-      // Restore current page
-      clearCanvasObjects(canvas);
-      const page = pages[currentPageIndex];
-      canvas.setDimensions({ width: page.width, height: page.height });
-      await setCanvasBackground(canvas, page.imageDataUrl, page.width, page.height);
-      if (currentJSON) {
-        await loadCanvasJSON(canvas, currentJSON);
-        await setCanvasBackground(canvas, page.imageDataUrl, page.width, page.height);
-      }
-
-      // Create and download PDF.
-      // Stored page sizes are canvas pixels (points * DEFAULT_RENDER_SCALE);
-      // convert back to PDF points so exported pages match the original size.
-      const pageDimensions = pages.map((p) => ({
-        width: p.width / DEFAULT_RENDER_SCALE,
-        height: p.height / DEFAULT_RENDER_SCALE,
-      }));
-      const pdfOutput = await exportAnnotatedPDF(pageImages, pageDimensions);
-      const exportName = fileName?.replace('.pdf', '-edited.pdf') || 'cosmic-pdf-export.pdf';
-      downloadPDF(pdfOutput, exportName);
-
-      addToast({ type: 'success', message: 'PDF downloaded successfully!' });
+      const { exportFlattenedPDF } = await import('@/lib/pdf/exporter');
+      const output = await exportFlattenedPDF(revision.pages, revision.canvasStates, revision.pageCount, controller.signal);
+      if (controller.signal.aborted || usePdfStore.getState().sessionId !== sessionId) return;
+      downloadPDF(output, exportName);
+      addToast({ type: 'success', message: 'Download started.' });
+      if (dialog === 'export-before-replace') replaceDocument();
+      else setDialog(null);
     } catch (error) {
+      if (controller.signal.aborted || usePdfStore.getState().sessionId !== sessionId) return;
       console.error('Export failed:', error);
-      addToast({ type: 'error', message: 'Failed to export PDF.' });
+      setExportError(true);
     } finally {
-      setIsExporting(false);
+      exportJob.current = null;
+      if (usePdfStore.getState().sessionId === sessionId) setIsExporting(false);
     }
-  }, [pages, canvasStates, currentPageIndex, fileName, addToast]);
+  };
 
   // Handle signature placement
   const handleSignaturePlace = useCallback(
@@ -219,6 +212,8 @@ export default function EditorPage() {
       
       const { createImageElement } = await import('@/lib/canvas/elements');
       const imgElement = await createImageElement(dataUrl, center.x, center.y, 200);
+      if (canvasRef.current !== canvas || usePdfStore.getState().sessionId !== sessionId ||
+          useEditorStore.getState().currentPageIndex !== currentPageIndex) return;
       
       // Fabric expects originX and originY to be center for correct placement if we pass center coordinates
       imgElement.set({ originX: 'center', originY: 'center' });
@@ -227,12 +222,10 @@ export default function EditorPage() {
       canvas.setActiveObject(imgElement);
       canvas.renderAll();
 
-      const json = JSON.stringify(canvas.toJSON());
-      usePdfStore.getState().updateCanvasState(currentPageIndex, json);
-      useHistoryStore.getState().pushSnapshot(currentPageIndex, json);
+      commitCanvasEdit(canvas, sessionId, currentPageIndex);
       addToast({ type: 'success', message: 'Signature placed!' });
     },
-    [currentPageIndex, addToast]
+    [currentPageIndex, sessionId, addToast]
   );
 
   // Handle image stamp placement
@@ -244,6 +237,8 @@ export default function EditorPage() {
 
       const { createImageElement } = await import('@/lib/canvas/elements');
       const imgElement = await createImageElement(dataUrl, center.x, center.y, 300);
+      if (canvasRef.current !== canvas || usePdfStore.getState().sessionId !== sessionId ||
+          useEditorStore.getState().currentPageIndex !== currentPageIndex) return;
       
       imgElement.set({ originX: 'center', originY: 'center' });
 
@@ -251,32 +246,27 @@ export default function EditorPage() {
       canvas.setActiveObject(imgElement);
       canvas.renderAll();
 
-      const json = JSON.stringify(canvas.toJSON());
-      usePdfStore.getState().updateCanvasState(currentPageIndex, json);
-      useHistoryStore.getState().pushSnapshot(currentPageIndex, json);
+      commitCanvasEdit(canvas, sessionId, currentPageIndex);
       addToast({ type: 'success', message: 'Image placed!' });
     },
-    [currentPageIndex, addToast]
+    [currentPageIndex, sessionId, addToast]
   );
 
   // Keyboard shortcut: Ctrl+Z, Ctrl+Y
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        if (e.key === 'z') {
-          e.preventDefault();
-          handleUndo();
-        } else if (e.key === 'y') {
-          e.preventDefault();
-          handleRedo();
-        }
+      if (e.defaultPrevented || e.isComposing || e.altKey || !(e.ctrlKey || e.metaKey) ||
+          (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable], [role=dialog]'))) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' || key === 'y') {
+        e.preventDefault();
+        if (key === 'y' || e.shiftKey) handleRedo();
+        else handleUndo();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleUndo, handleRedo]);
-
-  if (!pdfBytes) return null;
 
   const showSignaturePanel = SIGNATURE_TOOLS.includes(activeTool);
   const showImagePanel = IMAGE_TOOLS.includes(activeTool);
@@ -286,18 +276,53 @@ export default function EditorPage() {
     <div className="h-dvh flex flex-col overflow-hidden">
       <ToastContainer />
 
-      {/* Export loading overlay */}
-      {isExporting && (
-        <div className="fixed inset-0 z-50 bg-white/80 backdrop-blur-sm flex items-center justify-center">
-          <div className="flex flex-col items-center gap-4">
-            <div className="w-12 h-12 border-4 border-[#DC2626] border-t-transparent rounded-full animate-spin" />
-            <p className="text-lg font-medium text-[#0F172A]">Exporting PDF...</p>
-          </div>
+      <Toolbar onExport={requestExport} onOpen={requestOpen} onUndo={handleUndo} onRedo={handleRedo} />
+
+      <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open) closeDialog(); }}>
+        <DialogContent>
+          {dialog === 'replace' ? (
+            <>
+              <DialogTitle>Open another PDF?</DialogTitle>
+              <DialogDescription>There are marks in this tab. Download a copy before opening the next file, or discard the marks.</DialogDescription>
+              {!readyToExport && <p role="status">Keep editing to finish preparing the PDF for download.</p>}
+              <DialogFooter>
+                <Button variant="outline" onClick={closeDialog}>Keep editing</Button>
+                <Button variant="outline" onClick={replaceDocument}>Discard and open</Button>
+                <Button disabled={!readyToExport} onClick={() => setDialog('export-before-replace')}>Export copy</Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              <DialogTitle>Flatten to page images</DialogTitle>
+              <DialogDescription>
+                {exportName}. {pageCount > 0 ? `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}. ` : ''}
+                The copy shows your visible marks. Text selection, links, fillable fields and editable annotations are lost.
+              </DialogDescription>
+              {!readyToExport && <p role="status">{renderFailed
+                ? 'Close Export and retry rendering before downloading.'
+                : 'Download becomes available when all pages are ready.'}</p>}
+              {isExporting && <p role="status">Preparing the PDF…</p>}
+              {exportError && <p role="alert">Couldn’t export the PDF. Your edits are still in this tab. Try again.</p>}
+              <DialogFooter>
+                <Button variant="outline" onClick={closeDialog}>Cancel</Button>
+                <Button disabled={!readyToExport || isExporting} onClick={handleExport}>
+                  {exportError ? 'Retry download' : 'Download flattened copy'}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {renderFailed && (
+        <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-sm bg-amber-50">
+          <span>Couldn’t prepare the full PDF. Retry or open another file.</span>
+          <Button variant="outline" size="sm" onClick={() => {
+            setRenderFailed(false);
+            setRenderAttempt((attempt) => attempt + 1);
+          }}>Retry rendering</Button>
         </div>
       )}
-
-      {/* Toolbar */}
-      <Toolbar onExport={handleExport} onUndo={handleUndo} onRedo={handleRedo} />
 
       {/* Background page-render progress (non-blocking; editor is already usable) */}
       {renderProgress && renderProgress.done < renderProgress.total && (
@@ -318,7 +343,7 @@ export default function EditorPage() {
             in scroll mode, a read-only continuous page preview on top. */}
         <div className="flex-1 flex flex-col overflow-hidden min-w-0 relative">
           <div className={`flex-1 flex flex-col overflow-hidden min-w-0 ${viewMode === 'scroll' ? 'hidden' : ''}`}>
-            <CanvasEditor canvasRef={canvasRef} />
+            <CanvasEditor key={`${currentPageIndex}:${historyRestore}`} canvasRef={canvasRef} />
             <PageStrip />
           </div>
           {viewMode === 'scroll' && <ScrollView />}

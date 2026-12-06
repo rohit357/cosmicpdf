@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useEditorStore } from '@/store/editorStore';
 import { usePdfStore } from '@/store/pdfStore';
-import { useHistoryStore } from '@/store/historyStore';
-import { setActiveCanvas } from '@/lib/canvas/canvasRegistry';
+import { commitCanvasEdit, getActiveCanvas, setActiveCanvas } from '@/lib/canvas/canvasRegistry';
+import { deleteSelectedObject, eraseObjectAt } from '@/lib/canvas/fabricManager';
 import type { Canvas as FabricCanvas } from 'fabric';
 
 interface CanvasEditorProps {
@@ -20,7 +20,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const canvasElRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isReady, setIsReady] = useState(false);
-  const initializedForPage = useRef<number | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // Drag-to-draw state
   const isDragging = useRef(false);
@@ -50,10 +50,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const highlightOptions = useEditorStore((s) => s.highlightOptions);
 
   const pages = usePdfStore((s) => s.pages);
-  const canvasStates = usePdfStore((s) => s.canvasStates);
-  const updateCanvasState = usePdfStore((s) => s.updateCanvasState);
-
-  const pushSnapshot = useHistoryStore((s) => s.pushSnapshot);
+  const sessionId = usePdfStore((s) => s.sessionId);
 
   const currentPage = pages[currentPageIndex];
 
@@ -61,11 +58,6 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   useEffect(() => {
     hasPlacedRef.current = false;
   }, [activeTool]);
-
-  // Unregister the canvas when the editor unmounts
-  useEffect(() => {
-    return () => setActiveCanvas(null);
-  }, []);
 
   // Helper: get canvas-local coordinates from a pointer/mouse event.
   // Divides by zoom because the page wrapper is CSS-scaled; clientX/Y are in
@@ -81,13 +73,14 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     [zoom]
   );
 
-  // Helper: save canvas state
   const saveState = useCallback(() => {
-    if (!canvasRef.current) return;
-    const json = JSON.stringify(canvasRef.current.toJSON());
-    updateCanvasState(currentPageIndex, json);
-    pushSnapshot(currentPageIndex, json);
-  }, [canvasRef, currentPageIndex, updateCanvasState, pushSnapshot]);
+    if (canvasRef.current) commitCanvasEdit(canvasRef.current, sessionId, currentPageIndex);
+  }, [canvasRef, sessionId, currentPageIndex]);
+
+  const isCurrentCanvas = useCallback((canvas: FabricCanvas) =>
+    getActiveCanvas() === canvas && usePdfStore.getState().sessionId === sessionId &&
+    useEditorStore.getState().currentPageIndex === currentPageIndex,
+  [sessionId, currentPageIndex]);
 
   // Helper: switch to select mode (pro behavior)
   const switchToSelect = useCallback(() => {
@@ -101,150 +94,62 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     });
   }, [setActiveTool, canvasRef]);
 
-  // Initialize fabric canvas
+  // The route keys this host by page and history restore, so an async load
+  // always owns its own element and cannot overwrite a newer page.
   useEffect(() => {
-    if (!canvasElRef.current || !currentPage) return;
+    if (!currentPage) return;
 
     let mounted = true;
+    let canvas: FabricCanvas | undefined;
+    setSelectedElement(null);
 
     const init = async () => {
       const { initCanvas, setCanvasBackground, loadCanvasJSON } = await import('@/lib/canvas/fabricManager');
+      if (!mounted || !canvasElRef.current) return;
 
-      if (!canvasElRef.current || !mounted) return;
-
-      const width = currentPage.width;
-      const height = currentPage.height;
-
-      // Dispose old canvas if exists
-      if (canvasRef.current) {
-        try {
-          canvasRef.current.dispose();
-        } catch {
-          // ignore disposal errors
-        }
-        canvasRef.current = null;
-      }
-      // Dispose drops fabric listeners, so selection:cleared never fires —
-      // reset selection state explicitly (keeps the mobile context bar honest).
-      setSelectedElement(null);
-
-      const canvas = await initCanvas(canvasElRef.current, width, height);
-      // Effect was cleaned up while the canvas was being created — tear it down.
+      canvas = await initCanvas(canvasElRef.current, currentPage.width, currentPage.height);
       if (!mounted) {
-        try {
-          canvas.dispose();
-        } catch {
-          // ignore disposal errors
-        }
+        await canvas.dispose();
         return;
       }
+
+      const savedState = usePdfStore.getState().canvasStates[currentPageIndex];
+      if (savedState) await loadCanvasJSON(canvas, savedState);
+      if (!mounted) return;
+      await setCanvasBackground(canvas, currentPage.imageDataUrl, currentPage.width, currentPage.height);
+      if (!mounted) return;
+
       canvasRef.current = canvas;
-      // Register for toolbar actions (clear annotations, etc.)
       setActiveCanvas(canvas);
-
-      // Set background with PDF page image
-      try {
-        await setCanvasBackground(canvas, currentPage.imageDataUrl, width, height);
-      } catch (err) {
-        console.error('Background set failed:', err);
-      }
-      if (!mounted || canvas !== canvasRef.current) return;
-
-      // Load saved state if exists
-      const savedState = canvasStates[currentPageIndex];
-      if (savedState) {
-        await loadCanvasJSON(canvas, savedState);
-        if (!mounted || canvas !== canvasRef.current) return;
-        // Re-apply background since loadFromJSON may overwrite it
-        try {
-          await setCanvasBackground(canvas, currentPage.imageDataUrl, width, height);
-        } catch (err) {
-          console.error('Background reset failed:', err);
-        }
-        if (!mounted || canvas !== canvasRef.current) return;
-      }
-
-      // Event listeners.
-      // Selection state is read back from the canvas rather than from the event
-      // payload: `selection:updated` also fires when a member is removed from a
-      // multi-selection, and its `selected` array is empty then.
+      const readyCanvas = canvas;
       const syncSelection = () => {
-        const active = canvas.getActiveObject();
+        const active = readyCanvas.getActiveObject();
         setSelectedElement(active ? active.toString() : null);
       };
-
-      canvas.on('selection:created', syncSelection);
-      canvas.on('selection:updated', syncSelection);
-      canvas.on('selection:cleared', syncSelection);
-
-      canvas.on('object:modified', () => {
-        const json = JSON.stringify(canvas.toJSON());
-        updateCanvasState(currentPageIndex, json);
-        pushSnapshot(currentPageIndex, json);
-      });
-
-      canvas.on('path:created', () => {
-        const json = JSON.stringify(canvas.toJSON());
-        updateCanvasState(currentPageIndex, json);
-        pushSnapshot(currentPageIndex, json);
-      });
-
-      initializedForPage.current = currentPageIndex;
-      if (!mounted || canvas !== canvasRef.current) return;
+      readyCanvas.on('selection:created', syncSelection);
+      readyCanvas.on('selection:updated', syncSelection);
+      readyCanvas.on('selection:cleared', syncSelection);
+      readyCanvas.on('object:modified', saveState);
+      readyCanvas.on('path:created', saveState);
+      readyCanvas.on('text:editing:exited', saveState);
+      readyCanvas.renderAll();
       setIsReady(true);
     };
 
-    init();
+    void init().catch((error) => {
+      if (mounted) {
+        console.error('Could not initialize page canvas:', error);
+        setLoadFailed(true);
+      }
+    });
 
     return () => {
       mounted = false;
+      if (canvas && canvasRef.current === canvas) canvasRef.current = null;
+      if (canvas && getActiveCanvas() === canvas) setActiveCanvas(null);
+      if (canvas) void canvas.dispose();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPage?.imageDataUrl]);
-
-  // Handle page switching
-  useEffect(() => {
-    if (!canvasRef.current || !currentPage || !isReady) return;
-    // Skip if this is the initial page we already set up
-    if (initializedForPage.current === currentPageIndex) return;
-
-    const switchPage = async () => {
-      const canvas = canvasRef.current!;
-      const { setCanvasBackground, loadCanvasJSON, clearCanvasObjects, isCanvasDisposed } = await import(
-        '@/lib/canvas/fabricManager'
-      );
-
-      // The canvas may have been disposed/recreated during the dynamic import.
-      if (isCanvasDisposed(canvas) || canvas !== canvasRef.current) return;
-
-      clearCanvasObjects(canvas);
-      canvas.setDimensions({
-        width: currentPage.width,
-        height: currentPage.height,
-      });
-      await setCanvasBackground(canvas, currentPage.imageDataUrl, currentPage.width, currentPage.height);
-      if (isCanvasDisposed(canvas) || canvas !== canvasRef.current) return;
-
-      // Load saved canvas state
-      const savedState = canvasStates[currentPageIndex];
-      if (savedState) {
-        await loadCanvasJSON(canvas, savedState);
-        if (isCanvasDisposed(canvas) || canvas !== canvasRef.current) return;
-        await setCanvasBackground(
-          canvas,
-          currentPage.imageDataUrl,
-          currentPage.width,
-          currentPage.height
-        );
-        if (isCanvasDisposed(canvas) || canvas !== canvasRef.current) return;
-      }
-
-      initializedForPage.current = currentPageIndex;
-    };
-
-    switchPage();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPageIndex, isReady]);
+  }, [currentPage, currentPageIndex, canvasRef, saveState, setSelectedElement]);
 
   // Handle tool changes (freehand drawing/eraser mode)
   useEffect(() => {
@@ -256,6 +161,8 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
       const { enableDrawingMode, disableDrawingMode } = await import(
         '@/lib/canvas/fabricManager'
       );
+
+      if (!isCurrentCanvas(canvas) || useEditorStore.getState().activeTool !== activeTool) return;
 
       if (activeTool === 'pen') {
         await enableDrawingMode(
@@ -295,8 +202,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     };
 
     handleToolChange();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTool, drawingOptions]);
+  }, [activeTool, drawingOptions, isReady, canvasRef, isCurrentCanvas]);
 
   // =============================================
   // CLICK-TO-PLACE handler (text, highlight, redact)
@@ -325,6 +231,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
             y,
             textOptions
           );
+          if (!isCurrentCanvas(canvas)) return;
           canvas.add(textEl);
           placedObj = textEl;
 
@@ -336,8 +243,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
           textEl.enterEditing();
           textEl.selectAll();
           canvas.requestRenderAll();
-          saveState();
-          return; // Early return — already switched
+          return; // Commit the insertion when inline editing ends.
         }
 
         case 'highlight': {
@@ -349,6 +255,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
             highlightOptions.color,
             highlightOptions.opacity
           );
+          if (!isCurrentCanvas(canvas)) return;
           canvas.add(highlight);
           placedObj = highlight;
           break;
@@ -356,6 +263,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
 
         case 'redact': {
           const redact = await elements.createRedactBox(x, y);
+          if (!isCurrentCanvas(canvas)) return;
           canvas.add(redact);
           placedObj = redact;
           break;
@@ -375,7 +283,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         canvas.renderAll();
       }
     },
-    [activeTool, textOptions, highlightOptions, getCanvasCoords, saveState, canvasRef, switchToSelect]
+    [activeTool, textOptions, highlightOptions, getCanvasCoords, saveState, canvasRef, switchToSelect, isCurrentCanvas]
   );
 
   // =============================================
@@ -383,7 +291,8 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   // =============================================
   const handleDragStart = useCallback(
     async (e: React.PointerEvent) => {
-      if (!canvasRef.current || !DRAG_DRAW_TOOLS.includes(activeTool)) return;
+      const canvas = canvasRef.current;
+      if (!canvas || !DRAG_DRAW_TOOLS.includes(activeTool)) return;
 
       const { x, y } = getCanvasCoords(e);
       isDragging.current = true;
@@ -398,14 +307,15 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         1,
         1
       );
+      if (!isDragging.current || !isCurrentCanvas(canvas)) return;
       shape.selectable = false;
       shape.evented = false;
 
-      canvasRef.current.add(shape);
+      canvas.add(shape);
       dragShapeRef.current = shape;
-      canvasRef.current.renderAll();
+      canvas.renderAll();
     },
-    [activeTool, shapeOptions, getCanvasCoords, canvasRef]
+    [activeTool, shapeOptions, getCanvasCoords, canvasRef, isCurrentCanvas]
   );
 
   const handleDragMove = useCallback(
@@ -444,9 +354,9 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   );
 
   const handleDragEnd = useCallback(() => {
-    if (!isDragging.current || !dragShapeRef.current || !canvasRef.current) return;
-
+    if (!isDragging.current) return;
     isDragging.current = false;
+    if (!dragShapeRef.current || !canvasRef.current) return;
     const shape = dragShapeRef.current;
 
     // Make the shape selectable again
@@ -465,19 +375,12 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   // =============================================
   // ERASER handler
   // =============================================
-  const handleEraser = useCallback(
-    async (e: React.PointerEvent) => {
-      if (!canvasRef.current || activeTool !== 'eraser') return;
-
-      const { x, y } = getCanvasCoords(e);
-      const { eraseObjectAt } = await import('@/lib/canvas/fabricManager');
-      const removed = eraseObjectAt(canvasRef.current, x, y);
-      if (removed) {
-        saveState();
-      }
-    },
-    [activeTool, getCanvasCoords, saveState, canvasRef]
-  );
+  const handleEraser = useCallback((e: React.PointerEvent) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const { x, y } = getCanvasCoords(e);
+    eraseObjectAt(canvas, x, y);
+  }, [getCanvasCoords, canvasRef]);
 
   // =============================================
   // Unified pointer handlers (mouse, touch, pen)
@@ -523,16 +426,17 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
       } catch {
         // ignore
       }
-      if (DRAG_DRAW_TOOLS.includes(activeTool)) {
-        handleDragEnd();
-      }
+      if (DRAG_DRAW_TOOLS.includes(activeTool)) handleDragEnd();
+      if (activeTool === 'eraser' && e.isPrimary) saveState();
     },
-    [activeTool, handleDragEnd]
+    [activeTool, handleDragEnd, saveState]
   );
 
   // Handle keyboard shortcuts
   useEffect(() => {
-    const handleKeyDown = async (e: KeyboardEvent) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing ||
+          (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable], [role=dialog]'))) return;
       if (!canvasRef.current) return;
 
       // Delete selected object
@@ -544,7 +448,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         // Don't delete if editing text
         if ((activeObj as unknown as { isEditing?: boolean }).isEditing) return;
 
-        const { deleteSelectedObject } = await import('@/lib/canvas/fabricManager');
+        e.preventDefault();
         deleteSelectedObject(canvasRef.current);
         saveState();
       }
@@ -647,6 +551,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         style={{
           transform: `scale(${zoom})`,
           transformOrigin: 'center center',
+          visibility: isReady ? 'visible' : 'hidden',
         }}
       >
         <canvas ref={canvasElRef} />
@@ -656,7 +561,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
             avoid accidentally selecting existing objects while placing new ones.
             touchAction 'none' stops the browser from scrolling/zooming the page
             when drawing with a finger. */}
-        {needsOverlay && (
+        {isReady && needsOverlay && (
           <div
             className="absolute inset-0 z-10"
             style={{ cursor: getCursor(), touchAction: 'none' }}
@@ -668,7 +573,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         )}
       </div>
 
-      {!currentPage && (
+      {!isReady && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="text-center">
             <div className="w-16 h-16 bg-[#F8FAFC] rounded-2xl flex items-center justify-center mx-auto mb-4">
@@ -676,7 +581,9 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
               </svg>
             </div>
-            <p className="text-[#64748B] text-sm">Upload a PDF to get started</p>
+            <p role="status" className="text-[#64748B] text-sm">
+              {loadFailed ? "Couldn’t display this page. Select another page or reopen the PDF." : "Preparing preview…"}
+            </p>
           </div>
         </div>
       )}

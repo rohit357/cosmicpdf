@@ -15,9 +15,25 @@ Note: `node_modules/next/dist/docs/` is the authoritative Next.js reference per 
 - `src/lib/canvas/fabricManager.ts` — fabric lifecycle helpers; `src/lib/canvas/canvasRegistry.ts` — active canvas ref (module-scoped)
 - `src/store/` — zustand: pdfStore (bytes, rendered pages, per-page fabric JSON), editorStore (tool/options/zoom), historyStore (undo/redo stacks), uiStore (panels, toasts)
 
-Data flow: upload → bytes in pdfStore → pdfjs renders all pages to PNG data URLs (scale 2) → fabric canvas shows page image as background → annotations stored as fabric JSON per page → export composites each page to PNG → pdf-lib rebuilds PDF.
+Data flow: upload → session-scoped bytes in pdfStore → PDF.js progressively renders PNG blob URLs → Fabric displays the active page and saves overlay-only JSON → offscreen compositor → flattened PDF via pdf-lib.
 
-# Current Phase
+# Redesign Slice 1 · Document Correctness · 6 December 2026
+
+Direction C is approved. This slice implements the correctness requirements in [the component mapping](COSMICPDF_COMPONENT_MAPPING.md) within the current interface.
+
+- **Session replacement.** Opening another PDF gives it a new session ID and clears rendered pages, overlays, selection, history and page position. A keyed editor session scopes worker cleanup and rejects late pages and downloads. The source page count comes from PDF.js, independently of rendered thumbnails. Retry resumes at the first missing page and keeps edits on ready pages. The editor picker offers Keep editing, Discard and open, or Export copy when rendered pages are complete. Home confirms before discarding existing marks.
+- **History.** The existing Zustand history stack records before and after overlays using the page's index within its session. Page order is fixed within Slice 1, so that index remains stable. Future in-session page assembly needs identities that survive reordering. Undo/redo persists the restored overlay, selects its page and reloads the Fabric host. Inline text commits at edit exit, drags and continuous erasing commit once per gesture, and clear, duplicate and delete use the same history path.
+- **Flattened export.** Export flushes inline text, captures the current page and overlay references, waits for a complete page set, and composites each marked page offscreen. It embeds pages at their original displayed dimensions, releases temporary URLs and leaves the live canvas available for retry. The dialog explains the loss of interactive content and reports “Download started” at browser handoff.
+- **Output scope.** Original-file tools and thumbnail copy deletion exclude session marks. “Cover area” places a visual rectangle. The current export choice is flattened page images. Source-preserving visual overlays, native PDF annotations and in-session page reordering remain later capabilities.
+
+## Slice 1 verification
+
+- Session and history checks verified first-edit undo, cross-page undo and redo, redo-branch invalidation, no-op deduplication, stale edit rejection, source page count and URL cleanup.
+- Desktop Chromium against the production build passed first-text undo/redo, editing and restoring across two pages, dirty replacement and cancellation, replacement during paused rendering, incomplete export gating, injected render failure, resume with retained edits, and injected export failure followed by retry. PDF readback checked page count and mixed point dimensions. Decoding an exported page image confirmed inline text pixels survived. PDF.js independently confirmed the flattened copy had no text layer and the original-file rotation copy still contained source text.
+- Source ESLint, TypeScript, Git whitespace check and the production build passed. The build used network access for the existing Plus Jakarta Sans request after the sandboxed build was denied that connection.
+- The broader mobile gesture and physical-device checks in the earlier notes still belong to later work. Open the production editor and repeat the five approved walkthroughs as each later capability ships.
+
+# Historical mobile phase
 
 Mobile UX roadmap (approved plan: M0–M4) + **M2.5 (correctness & UX consistency)**, an audit-driven interstitial phase. **M2 and M2.5 both COMPLETE**, awaiting user review/commit (one working tree, not yet committed). M0 (`2f22cc6`) + M1 (`341d17c`) committed.
 
@@ -133,7 +149,7 @@ Phase 1 (all tasks):
 - Mobile UX plan (approved; see `C:\Users\Admin\.claude\plans\anlayse-the-codebase-important-bubbly-treasure.md`):
   - M3 — pinch focal anchoring, two-finger pan in select mode, keyboard/visualViewport text-editing handling, landscape slim chrome. Audit additions folded in here (all gesture-layer work, deliberately kept out of M2.5): double-tap zoom fires even when the tap lands on an IText, so it zooms *and* enters text editing — guard on the hit target; a pinch started with the pen tool active lays a stray stroke with the first finger; and `transformOrigin: 'top center'` means transform overflow only extends right/bottom, so the left edge of a zoomed page cannot be scrolled to (same scroll math as focal anchoring — fix together)
   - M4 — page-grid virtualization (if needed), haptics, z-order buttons, live object styling (Style action cut from M2), sheet theme unification
-- Phase 4 — feature fixes: undo/redo off-by-one, PageStrip delete updates state (not download), inflatePDF rewrite, offscreen export canvas
+- Later work: in-session page deletion and a bounded inflatePDF implementation. Slice 1 addressed history and moved flattened export offscreen.
 - Phase 5 — additions: page-numbers tool, export quality option
 
 # Engineering Decisions
@@ -155,7 +171,6 @@ Phase 1 (all tasks):
 (planned in later phases)
 - Memory: pages still all held at scale-2 in zustand (now blob URLs, ~33% smaller than base64, but still full doc in memory) — true windowing/lazy eviction not done (would need bigger refactor; out of Phase 2 minimal scope)
 - Export rasterizes pages → text layer lost, quality capped at render scale (accepted limitation of canvas-composite export design)
-- Undo restores pushed snapshot, not prior state — first-edit undo broken (Phase 4)
 - PageStrip per-thumbnail delete downloads new PDF instead of updating editor (Phase 4; M2.5 corrected the label/toast so the control no longer misrepresents itself)
 - `pdf-to-img` fires one programmatic download per page — mobile browsers commonly block all but the first (needs a zip or single-file strategy; left alone in M2.5 as it is behavior change, not a copy fix)
 - Mobile sheet theming is split: tool sheets are light, the properties sheet is dark. Unifying is a visual redesign — queued as M4 polish

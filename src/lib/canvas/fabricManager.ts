@@ -71,6 +71,10 @@ export async function setCanvasBackground(
     imgElement.crossOrigin = 'anonymous';
     imgElement.onload = () => {
       try {
+        if (isCanvasDisposed(canvas)) {
+          resolve();
+          return;
+        }
         const fabricImage = new fabric.FabricImage(imgElement, {
           scaleX: width / imgElement.naturalWidth,
           scaleY: height / imgElement.naturalHeight,
@@ -184,12 +188,8 @@ export async function loadCanvasJSON(
   canvas: FabricCanvas,
   json: string
 ): Promise<void> {
-  return new Promise((resolve) => {
-    canvas.loadFromJSON(json).then(() => {
-      canvas.requestRenderAll();
-      resolve();
-    });
-  });
+  await canvas.loadFromJSON(json);
+  if (!isCanvasDisposed(canvas)) canvas.requestRenderAll();
 }
 
 /**
@@ -217,12 +217,11 @@ export function exportCanvasAsPNG(canvas: FabricCanvas): string {
  * Delete selected object from canvas
  */
 export function deleteSelectedObject(canvas: FabricCanvas): void {
-  const activeObject = canvas.getActiveObject();
-  if (activeObject) {
-    canvas.remove(activeObject);
-    canvas.discardActiveObject();
-    canvas.requestRenderAll();
-  }
+  const objects = canvas.getActiveObjects();
+  if (objects.length === 0) return;
+  canvas.discardActiveObject();
+  canvas.remove(...objects);
+  canvas.requestRenderAll();
 }
 
 /**
@@ -235,6 +234,7 @@ export async function duplicateSelectedObject(canvas: FabricCanvas): Promise<boo
 
   const fabric = await getFabric();
   const clone = await activeObject.clone();
+  if (isCanvasDisposed(canvas) || canvas.getActiveObject() !== activeObject) return false;
   canvas.discardActiveObject();
 
   clone.set({
