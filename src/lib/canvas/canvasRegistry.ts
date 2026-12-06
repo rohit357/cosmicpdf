@@ -1,15 +1,19 @@
 import type { Canvas as FabricCanvas, IText } from 'fabric';
 import { useEditorStore } from '@/store/editorStore';
 import { useHistoryStore } from '@/store/historyStore';
-import { usePdfStore } from '@/store/pdfStore';
+import { releaseUnusedPageAssets, usePdfStore } from '@/store/pdfStore';
 import { describeObject, editObject, identifyObject, type ObjectEdit } from './objectModel';
 import { DEFAULT_RENDER_SCALE } from '@/lib/pdf/renderer';
 import { getFabric } from './fabricManager';
 
-let active: { canvas: FabricCanvas; sessionId: number; pageIndex: number } | undefined;
+import type { WorkingPage } from '@/types';
+
+let active: { canvas: FabricCanvas; sessionId: number; page: WorkingPage } | undefined;
 
 export function setActiveCanvas(canvas: FabricCanvas) {
-  active = { canvas, sessionId: usePdfStore.getState().sessionId, pageIndex: useEditorStore.getState().currentPageIndex };
+  const { sessionId, pages } = usePdfStore.getState();
+  const page = pages[useEditorStore.getState().currentPageIndex];
+  if (page) active = { canvas, sessionId, page };
 }
 
 export function clearActiveCanvas(canvas: FabricCanvas) {
@@ -17,8 +21,8 @@ export function clearActiveCanvas(canvas: FabricCanvas) {
 }
 
 export function getActiveCanvas() {
-  if (active?.sessionId === usePdfStore.getState().sessionId &&
-      active.pageIndex === useEditorStore.getState().currentPageIndex) return active.canvas;
+  const { sessionId, pages } = usePdfStore.getState();
+  if (active?.sessionId === sessionId && active.page === pages[useEditorStore.getState().currentPageIndex]) return active.canvas;
   return null;
 }
 
@@ -43,16 +47,18 @@ export function commitCanvasEdit(canvas: FabricCanvas, sessionId: number, pageIn
       canvas !== getActiveCanvas()) return;
 
   syncCanvasObjects(canvas);
-  const before = document.canvasStates[pageIndex];
+  const pageId = document.pages[pageIndex].id;
+  const before = document.canvasStates[pageId];
   const after = canvas.size() > 0 ? JSON.stringify({ objects: canvas.toObject().objects }) : undefined;
   if (before === after) return;
 
-  document.updateCanvasState(pageIndex, after);
-  useHistoryStore.getState().recordEdit({ pageIndex, before, after });
+  document.updateCanvasState(pageId, after);
+  useHistoryStore.getState().recordEdit({ kind: 'overlay', pageId, before, after });
+  releaseUnusedPageAssets();
 }
 
 export function commitActiveCanvas(canvas: FabricCanvas) {
-  if (active?.canvas === canvas) commitCanvasEdit(canvas, active.sessionId, active.pageIndex);
+  if (active?.canvas === canvas) commitCanvasEdit(canvas, active.sessionId, useEditorStore.getState().currentPageIndex);
 }
 
 export function editSelection(edit: ObjectEdit) {

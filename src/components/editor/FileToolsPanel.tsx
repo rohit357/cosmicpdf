@@ -18,8 +18,8 @@ export default function FileToolsPanel() {
   const pdfBytes = usePdfStore((s) => s.pdfBytes);
   const sessionId = usePdfStore((s) => s.sessionId);
   const fileName = usePdfStore((s) => s.fileName);
-  const pageCount = usePdfStore((s) => s.pageCount);
-  const pages = usePdfStore((s) => s.pages);
+  const pageCount = usePdfStore((s) => s.sourcePageCount);
+  const pages = usePdfStore((s) => s.sourcePages);
   const addToast = useToastStore((s) => s.addToast);
 
   const [isProcessing, setIsProcessing] = useState(false);

@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useEditorStore } from '@/store/editorStore';
-import { usePdfStore } from '@/store/pdfStore';
+import { hasWorkingChanges, usePdfStore } from '@/store/pdfStore';
+import { useUIStore } from '@/store/uiStore';
 import { useHistoryStore } from '@/store/historyStore';
 import { useToastStore } from '@/components/ui/ToastProvider';
 import { commitCanvasEdit, finishCanvasTextEditing, getActiveCanvas } from '@/lib/canvas/canvasRegistry';
@@ -26,6 +27,9 @@ interface ToolbarProps {
 export default function Toolbar({ onExport, onOpen, onUndo, onRedo }: ToolbarProps) {
   const fileName = usePdfStore((s) => s.fileName);
   const hasMarks = usePdfStore((s) => Object.keys(s.canvasStates).length > 0);
+  const dirty = usePdfStore(hasWorkingChanges);
+  const organizing = useUIStore((s) => s.organizerOpen);
+  const busy = useUIStore((s) => s.organizerBusy);
   const canUndo = useHistoryStore((s) => s.undoStack.length > 0);
   const canRedo = useHistoryStore((s) => s.redoStack.length > 0);
   const addToast = useToastStore((s) => s.addToast);
@@ -90,31 +94,31 @@ export default function Toolbar({ onExport, onOpen, onUndo, onRedo }: ToolbarPro
           File<ChevronDown aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent className="min-w-56">
-          <DropdownMenuItem onClick={() => fileInputRef.current?.click()}><Upload />Open PDF</DropdownMenuItem>
+          <DropdownMenuItem disabled={busy} onClick={() => fileInputRef.current?.click()}><Upload />Open PDF</DropdownMenuItem>
           <DropdownMenuItem className="sm:hidden" render={<Link href="/" onClick={finishCanvasTextEditing} />}>Back to home</DropdownMenuItem>
-          <DropdownMenuItem className="md:hidden" disabled={!canUndo} onClick={onUndo}>Undo</DropdownMenuItem>
-          <DropdownMenuItem className="md:hidden" disabled={!canRedo} onClick={onRedo}>Redo</DropdownMenuItem>
-          <DropdownMenuItem disabled={!hasMarks} onClick={clearMarks}>Clear marks on this page</DropdownMenuItem>
+          <DropdownMenuItem className="md:hidden" disabled={!canUndo || busy} onClick={onUndo}>Undo</DropdownMenuItem>
+          <DropdownMenuItem className="md:hidden" disabled={!canRedo || busy} onClick={onRedo}>Redo</DropdownMenuItem>
+          <DropdownMenuItem disabled={!hasMarks || organizing} onClick={clearMarks}>Clear marks on this page</DropdownMenuItem>
           <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuLabel>File utilities</DropdownMenuLabel>
             {fileTools.map((tool) => {
               const { label, icon: Icon } = tools[tool];
-              return <DropdownMenuItem key={tool} onClick={() => selectTool(tool)}><Icon />{label}</DropdownMenuItem>;
+              return <DropdownMenuItem key={tool} disabled={organizing} onClick={() => selectTool(tool)}><Icon />{label}</DropdownMenuItem>;
             })}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="min-w-0 flex-1 px-1">
         <h1 title={fileName ?? undefined} className="truncate text-sm font-semibold md:text-base">{fileName}</h1>
-        {hasMarks && <span className="block truncate text-xs leading-4 text-[var(--editor-muted)]">Changes in this tab</span>}
+        {dirty && <span className="block truncate text-xs leading-4 text-[var(--editor-muted)]">Changes in this tab</span>}
       </div>
       <div className="hidden items-center gap-1 md:flex">
-        <Button variant="ghost" className="workspace-icon" disabled={!canUndo} onClick={onUndo} aria-label="Undo" title="Undo (Ctrl/⌘+Z)"><Undo2 /></Button>
-        <Button variant="ghost" className="workspace-icon" disabled={!canRedo} onClick={onRedo} aria-label="Redo" title="Redo (Ctrl/⌘+Shift+Z)"><Redo2 /></Button>
+        <Button variant="ghost" className="workspace-icon" disabled={!canUndo || busy} onClick={onUndo} aria-label="Undo" title="Undo (Ctrl/⌘+Z)"><Undo2 /></Button>
+        <Button variant="ghost" className="workspace-icon" disabled={!canRedo || busy} onClick={onRedo} aria-label="Redo" title="Redo (Ctrl/⌘+Shift+Z)"><Redo2 /></Button>
       </div>
-      <Button className="workspace-export" onClick={onExport} aria-label="Export PDF" title="Export PDF (Ctrl/⌘+S)">
+      <Button className="workspace-export" disabled={busy} onClick={onExport} aria-label="Export PDF" title="Export PDF (Ctrl/⌘+S)">
         <Download aria-hidden="true" />Export
       </Button>
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>

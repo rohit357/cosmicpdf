@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { usePdfStore } from '@/store/pdfStore';
+import { hasWorkingChanges, releaseUnusedPageAssets, usePdfStore } from '@/store/pdfStore';
 import { useEditorStore } from '@/store/editorStore';
 import { useHistoryStore } from '@/store/historyStore';
 import { useUIStore } from '@/store/uiStore';
@@ -20,6 +20,7 @@ import { tools } from '@/lib/editor/toolPanels';
 import TaskToolbar from '@/components/editor/TaskToolbar';
 import ViewControls from '@/components/editor/ViewControls';
 import ObjectInspector from '@/components/editor/ObjectInspector';
+import PageOrganizer from '@/components/editor/PageOrganizer';
 import { X } from 'lucide-react';
 
 // Dynamically import heavy UI components
@@ -85,6 +86,7 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   const pages = usePdfStore((s) => s.pages);
   const fileName = usePdfStore((s) => s.fileName);
   const pageCount = usePdfStore((s) => s.pageCount);
+  const organizerOpen = useUIStore((s) => s.organizerOpen);
   const readyToExport = pageCount > 0 && pages.length === pageCount;
   const exportName = `${fileName?.replace(/\.pdf$/i, '') || 'cosmic-pdf'}-flattened.pdf`;
 
@@ -133,8 +135,8 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   }, []);
 
   useEffect(() => {
-    const startIndex = usePdfStore.getState().pages.length;
-    const pageCount = usePdfStore.getState().pageCount;
+    const startIndex = usePdfStore.getState().sourcePages.length;
+    const pageCount = usePdfStore.getState().sourcePageCount;
     if (pageCount > 0 && startIndex === pageCount) return;
 
     const controller = new AbortController();
@@ -171,15 +173,24 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   }, [sessionId, pdfBytes, renderAttempt, addPage, addToast]);
 
   const applyHistory = useCallback((direction: 'undo' | 'redo') => {
-    if (dialog || usePdfStore.getState().sessionId !== sessionId) return;
+    if (dialog || usePdfStore.getState().sessionId !== sessionId || useUIStore.getState().organizerBusy) return;
     finishCanvasTextEditing();
     const edit = useHistoryStore.getState()[direction]();
     if (!edit) return;
 
+    const document = usePdfStore.getState();
     const editor = useEditorStore.getState();
-    restoreIds.current = edit.pageIndex === editor.currentPageIndex ? editor.selectedIds : [];
-    usePdfStore.getState().updateCanvasState(edit.pageIndex, direction === 'undo' ? edit.before : edit.after);
-    useEditorStore.setState({ currentPageIndex: edit.pageIndex, selectedIds: [], selectionBounds: null, selectionBusy: false });
+    if (edit.kind === 'assembly') {
+      restoreIds.current = [];
+      document.applyPageRevision(edit[direction === 'undo' ? 'before' : 'after']);
+      releaseUnusedPageAssets();
+    } else {
+      const index = document.pages.findIndex((page) => page.id === edit.pageId);
+      if (index < 0) return;
+      restoreIds.current = index === editor.currentPageIndex ? editor.selectedIds : [];
+      document.updateCanvasState(edit.pageId, direction === 'undo' ? edit.before : edit.after);
+      useEditorStore.setState({ currentPageIndex: index, selectedIds: [], selectionBounds: null, selectionBusy: false });
+    }
     setHistoryRestore((revision) => revision + 1);
   }, [dialog, sessionId]);
 
@@ -194,15 +205,15 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   };
 
   const requestOpen = (name: string, bytes: Uint8Array) => {
-    if (usePdfStore.getState().sessionId !== sessionId || exportJob.current) return;
+    if (usePdfStore.getState().sessionId !== sessionId || exportJob.current || useUIStore.getState().organizerBusy) return;
     finishCanvasTextEditing();
     replacement.current = { name, bytes };
-    if (Object.keys(usePdfStore.getState().canvasStates).length > 0) setDialog('replace');
+    if (hasWorkingChanges(usePdfStore.getState())) setDialog('replace');
     else replaceDocument();
   };
 
   const requestExport = useCallback(() => {
-    if (exportJob.current || dialog) return;
+    if (exportJob.current || dialog || useUIStore.getState().organizerBusy) return;
     finishCanvasTextEditing();
     setExportError(false);
     setDialog('export');
@@ -285,14 +296,14 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
       <ToastContainer />
 
       <Toolbar onExport={requestExport} onOpen={requestOpen} onUndo={handleUndo} onRedo={handleRedo} />
-      <TaskToolbar />
+      {!organizerOpen && <TaskToolbar />}
 
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open) closeDialog(); }}>
         <DialogContent>
           {dialog === 'replace' ? (
             <>
               <DialogTitle>Open another PDF?</DialogTitle>
-              <DialogDescription>There are marks in this tab. Download a copy before opening the next file, or discard the marks.</DialogDescription>
+              <DialogDescription>There are changes in this tab. Download a copy before opening the next file, or discard the changes.</DialogDescription>
               {!readyToExport && <p role="status">Keep editing to finish preparing the PDF for download.</p>}
               <DialogFooter>
                 <Button variant="outline" onClick={closeDialog}>Keep editing</Button>
@@ -347,20 +358,26 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
         <Sidebar />
 
         <main id="editor-document" aria-label="PDF document" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className={`min-h-0 flex-1 flex-col overflow-hidden ${viewMode === 'scroll' ? 'hidden' : 'flex'}`}>
-            <CanvasEditor key={`${currentPageIndex}:${historyRestore}`} canvasRef={canvasRef} restoreIds={restoreIds} />
+          <div className={`min-h-0 flex-1 flex-col overflow-hidden ${viewMode === 'scroll' || organizerOpen ? 'hidden' : 'flex'}`}>
+            <CanvasEditor key={`${pages[currentPageIndex]?.id}:${pages[currentPageIndex]?.imageDataUrl}:${currentPageIndex}:${historyRestore}`} canvasRef={canvasRef} restoreIds={restoreIds} />
           </div>
-          {viewMode === 'scroll' && <ScrollView />}
-          {pendingPlacement && viewMode === 'edit' && (
+          {viewMode === 'scroll' && !organizerOpen && <ScrollView />}
+          {organizerOpen && <PageOrganizer onDone={(pageId) => {
+            const index = pages.findIndex((page) => page.id === pageId);
+            if (index >= 0) useEditorStore.getState().setCurrentPage(index);
+            useUIStore.setState({ organizerOpen: false, ...(index >= 0 && { viewMode: 'edit' }) });
+            document.getElementById('editor-document')?.focus({ preventScroll: true });
+          }} />}
+          {!organizerOpen && pendingPlacement && viewMode === 'edit' && (
             <div role="status" className="absolute left-1/2 top-2 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-md border border-[var(--editor-divider)] bg-white px-2 py-1 text-sm shadow-sm">
               <span>Place {pendingPlacement.kind.toLowerCase()} on the page</span>
               <Button variant="ghost" size="sm" onClick={() => useEditorStore.setState({ pendingPlacement: null })}>Cancel</Button>
             </div>
           )}
-          <SelectionContextBar variant="desktop" />
+          {!organizerOpen && <SelectionContextBar variant="desktop" />}
         </main>
 
-        {propertiesPanelOpen && panel && viewMode === 'edit' && (
+        {!organizerOpen && propertiesPanelOpen && panel && viewMode === 'edit' && (
           <aside aria-label={panelTitle} onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
             event.preventDefault();
@@ -375,11 +392,13 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
         )}
       </div>
 
-      <ViewControls />
-      <SelectionContextBar variant="phone" />
-      <BottomToolbar />
+      {!organizerOpen && <>
+        <ViewControls />
+        <SelectionContextBar variant="phone" />
+        <BottomToolbar />
+      </>}
 
-      <Sheet open={activeSheet === 'properties' && viewMode === 'edit' && !!panel}
+      <Sheet open={!organizerOpen && activeSheet === 'properties' && viewMode === 'edit' && !!panel}
         onOpenChange={(open) => { if (!open && useUIStore.getState().activeSheet === 'properties') setActiveSheet(null); }}>
         <SheetContent side="bottom" finalFocus={() => {
           if (useEditorStore.getState().pendingPlacement) return document.getElementById('editor-document');

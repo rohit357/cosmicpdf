@@ -24,7 +24,7 @@ export default function ScrollView() {
 
   // Composited (background + annotations) image URLs, keyed by page index.
   // Pages without annotations fall back to the plain page image.
-  const [composited, setComposited] = useState<Record<number, string>>({});
+  const [composited, setComposited] = useState<Record<string, string>>({});
   const ownedUrlsRef = useRef<string[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
   const activePageRef = useRef<HTMLDivElement>(null);
@@ -34,10 +34,10 @@ export default function ScrollView() {
     let cancelled = false;
 
     const run = async () => {
-      const next: Record<number, string> = {};
+      const next: Record<string, string> = {};
       const owned: string[] = [];
       for (const page of pages) {
-        const json = canvasStates[page.pageIndex];
+        const json = canvasStates[page.id];
         if (!json) continue; // no annotations → use plain image via fallback
         try {
           const url = await compositePage(page, json);
@@ -46,10 +46,10 @@ export default function ScrollView() {
             owned.forEach((previous) => URL.revokeObjectURL(previous));
             return;
           }
-          next[page.pageIndex] = url;
+          next[page.id] = url;
           if (url.startsWith('blob:')) owned.push(url);
         } catch (err) {
-          console.error('Failed to composite page', page.pageIndex, err);
+          console.error('Failed to composite page', page.id, err);
         }
       }
       if (cancelled) {
@@ -99,11 +99,11 @@ export default function ScrollView() {
     <div ref={containerRef} className="flex-1 overflow-auto bg-[#F1F5F9] py-6">
       <div className="mx-auto flex flex-col items-center gap-6 px-4">
         {pages.map((page, index) => {
-          const src = composited[page.pageIndex] ?? page.imageDataUrl;
+          const src = composited[page.id] ?? page.imageDataUrl;
           const isActive = index === currentPageIndex;
           return (
             <div
-              key={page.pageIndex}
+              key={page.id}
               ref={isActive ? activePageRef : undefined}
               className="w-full max-w-[820px]"
             >

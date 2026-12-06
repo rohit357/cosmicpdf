@@ -6,27 +6,27 @@
 import { exportAnnotatedPDF, exportPDFWithPageImages, downloadPDF } from './engine';
 import { DEFAULT_RENDER_SCALE } from './renderer';
 import { compositePage } from '@/lib/canvas/composite';
-import type { PDFPageData } from '@/types';
+import type { WorkingPage } from '@/types';
 
 export async function exportFlattenedPDF(
-  pages: readonly PDFPageData[],
-  canvasStates: Readonly<Record<number, string>>,
+  pages: readonly WorkingPage[],
+  canvasStates: Readonly<Record<string, string>>,
   expectedPageCount: number,
   signal: AbortSignal,
 ): Promise<Uint8Array> {
   if (!expectedPageCount || pages.length !== expectedPageCount ||
-      pages.some((page, index) => page.pageIndex !== index)) {
+      new Set(pages.map((page) => page.id)).size !== pages.length) {
     throw new Error('The PDF pages are incomplete.');
   }
 
   async function* pageImages() {
-    for (const page of pages) {
+    for (const [index, page] of pages.entries()) {
       signal.throwIfAborted();
-      const url = await compositePage(page, canvasStates[page.pageIndex]);
+      const url = await compositePage(page, canvasStates[page.id]);
       let png: Uint8Array;
       try {
         const response = await fetch(url, { signal });
-        if (!response.ok) throw new Error(`Could not read page ${page.pageIndex + 1}.`);
+        if (!response.ok) throw new Error(`Could not read page ${index + 1}.`);
         png = new Uint8Array(await response.arrayBuffer());
       } finally {
         if (url !== page.imageDataUrl) URL.revokeObjectURL(url);

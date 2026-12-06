@@ -54,6 +54,16 @@ export interface PDFPageData {
   thumbnailDataUrl: string;
 }
 
+export interface WorkingPage extends PDFPageData {
+  id: string;
+}
+
+export interface PageRevision {
+  pages: WorkingPage[];
+  canvasStates: Record<string, string>;
+  activePageId: string;
+}
+
 export interface SignatureData {
   type: 'draw' | 'type' | 'upload';
   dataUrl: string;

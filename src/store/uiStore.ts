@@ -17,6 +17,8 @@ export type ActiveSheet = 'draw' | 'more' | 'pages' | 'objects' | 'properties' |
 
 interface UIState {
   sidebarOpen: boolean;
+  organizerOpen: boolean;
+  organizerBusy: boolean;
   navigator: 'pages' | 'objects';
   propertiesPanelOpen: boolean;
   viewMode: ViewMode;
@@ -40,6 +42,8 @@ let toastCounter = 0;
 
 export const useUIStore = create<UIState>((set) => ({
   sidebarOpen: false,
+  organizerOpen: false,
+  organizerBusy: false,
   navigator: 'pages',
   propertiesPanelOpen: false,
   viewMode: 'edit',

@@ -17,27 +17,31 @@ import type { PDFPageData } from '@/types';
  */
 export async function compositePage(
   page: PDFPageData,
-  annotationJSON: string | undefined
+  annotationJSON: string | undefined,
+  options?: { thumbnail: boolean },
 ): Promise<string> {
-  // Nothing annotated on this page — reuse the already-rendered page image.
-  if (!annotationJSON) return page.imageDataUrl;
+  const source = options?.thumbnail ? page.thumbnailDataUrl : page.imageDataUrl;
+  if (!annotationJSON) return source;
+  const zoom = options?.thumbnail ? Math.min(1, 128 / Math.max(page.width, page.height)) : 1;
 
   const fabric = await getFabric();
 
   // Offscreen element; never attached to the DOM.
   const el = document.createElement('canvas');
-  el.width = page.width;
-  el.height = page.height;
+  el.width = Math.max(1, Math.round(page.width * zoom));
+  el.height = Math.max(1, Math.round(page.height * zoom));
 
   const staticCanvas = new fabric.StaticCanvas(el, {
-    width: page.width,
-    height: page.height,
+    width: el.width,
+    height: el.height,
+    enableRetinaScaling: !options?.thumbnail,
     renderOnAddRemove: false,
   });
 
   try {
     // Load annotations first, then draw the page image behind them.
     await staticCanvas.loadFromJSON(annotationJSON);
+    if (zoom !== 1) staticCanvas.setZoom(zoom);
 
     await new Promise<void>((resolve, reject) => {
       const img = new Image();
@@ -53,7 +57,7 @@ export async function compositePage(
         resolve();
       };
       img.onerror = () => reject(new Error('Failed to load page image for compositing'));
-      img.src = page.imageDataUrl;
+      img.src = source;
     });
 
     const blobUrl = await new Promise<string>((resolve, reject) => {

@@ -17,9 +17,19 @@ Note: `node_modules/next/dist/docs/` is the authoritative Next.js reference per 
 
 Data flow: upload → session-scoped bytes in pdfStore → PDF.js progressively renders PNG blob URLs → Fabric displays the active page and saves overlay-only JSON → offscreen compositor → flattened PDF via pdf-lib.
 
+# Redesign Slice 4 · Working-document page assembly · 6 December 2026
+
+The Slice 3 single-tap text and keyboard viewport fix is on `origin/main` at `d154228`. Slice 4 is in the working tree.
+
+- Pages → Organize pages works on the current document. Select pages individually or with Shift for ranges, move them by destination or desktop drag, rotate in either direction, delete, insert a matching-size blank or import a PDF, and extract selected pages. Done restores the current logical page. Edit selected page jumps directly to the chosen page.
+- Working pages carry stable IDs, and overlay snapshots use those IDs. Page commands and overlay commands share Zustand history. A quarter-turn rotates both the rendered page and the overlay geometry. Thumbnail previews render marked pages at reduced resolution, and page asset URLs stay available while a history entry can restore them.
+- Extract and Export write flattened PDFs with the current page order and visible marks. Original File utilities still read the source bytes and source page order. Working copies and imported pages use the current raster pipeline. Native PDF content preservation remains a separate export milestone.
+- The production build, source and test lint, and Git whitespace checks passed. Production Chromium checked PDF dimensions and mark pixels after rotating, moving and extracting a marked page, then confirmed undo, redo, deletion, multi-page drag and drop, failed import recovery, blank and PDF insertion, and original-file isolation. The organizer also passed a 375 px touch check. The single-gesture text regression passed again at 375, 720 and 1440 px.
+- Page search, native annotation output and physical-device validation remain separate work.
+
 # Redesign Slice 3 · Object editing · 6 December 2026
 
-Slice 2 was pushed to `origin/main` at `c3abdde`.
+Slice 2 was pushed at `c3abdde`, Slice 3 at `0baae49`, and its text/viewport follow-up at `d154228`.
 
 - Fabric overlays carry stable object IDs through serialization, page visits and history. Duplicate assigns new IDs to each copied overlay. The Objects navigator and selection toolbar use the same page-scoped object data.
 - The inspector edits selected objects with shared properties and mixed values for multi-selection. Tool defaults stay separate. Geometry uses displayed page points independently of zoom. Image and signature placement waits for a point on the page and supports Enter with the document focused. Image width and height honor aspect lock.

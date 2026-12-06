@@ -186,7 +186,7 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
         return;
       }
 
-      const savedState = usePdfStore.getState().canvasStates[currentPageIndex];
+      const savedState = usePdfStore.getState().canvasStates[currentPage.id];
       if (savedState) await loadCanvasJSON(canvas, savedState);
       if (!mounted) return;
       await setCanvasBackground(canvas, currentPage.imageDataUrl, currentPage.width, currentPage.height);
@@ -583,7 +583,7 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
       const focus = event.target instanceof HTMLElement ? event.target : null;
       if (focus?.closest('[role=dialog], [role=menu]')) return;
       const canvas = canvasRef.current;
-      if (!canvas || useUIStore.getState().viewMode === 'scroll') return;
+      if (!canvas || useUIStore.getState().viewMode === 'scroll' || useUIStore.getState().organizerOpen) return;
       const selected = canvas.getActiveObject() as (import('fabric').FabricObject & { isEditing?: boolean }) | undefined;
       if (event.key === 'Escape' && selected?.isEditing) {
         finishCanvasTextEditing();

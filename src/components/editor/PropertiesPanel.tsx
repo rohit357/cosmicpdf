@@ -542,7 +542,7 @@ export default function PropertiesPanel({ compact = false }: { compact?: boolean
           <>
             {activeTool !== 'img-to-pdf' && (
               <p className="mb-3 text-sm text-[var(--editor-muted)]">
-                Uses the original PDF. Downloaded copies exclude marks added in this tab.
+                Uses the original PDF and its original page order. Copies exclude changes made in this tab.
               </p>
             )}
             <FileToolsPanel />

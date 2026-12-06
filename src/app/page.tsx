@@ -3,7 +3,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, MotionConfig } from 'framer-motion';
-import { usePdfStore } from '@/store/pdfStore';
+import { hasWorkingChanges, usePdfStore } from '@/store/pdfStore';
 import { useToastStore } from '@/components/ui/ToastProvider';
 import { ToastContainer } from '@/components/ui/toast-container';
 import {
@@ -147,8 +147,8 @@ export default function HomePage() {
       setIsLoading(true);
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (Object.keys(usePdfStore.getState().canvasStates).length > 0 &&
-            !window.confirm('Open another PDF and discard the marks in the current document?')) {
+        if (hasWorkingChanges(usePdfStore.getState()) &&
+            !window.confirm('Open another PDF and discard changes to the current document?')) {
           setIsLoading(false);
           return;
         }
