@@ -17,6 +17,14 @@ Note: `node_modules/next/dist/docs/` is the authoritative Next.js reference per 
 
 Data flow: upload → session-scoped bytes in pdfStore → PDF.js progressively renders PNG blob URLs → Fabric displays the active page and saves overlay-only JSON. The export path either composites full page images, embeds transparent overlays on the original pages, or writes supported native review annotations alongside any remaining visual overlays.
 
+# Professional editor tool workflows · 7 December 2026
+
+- [Tool workflow research](COSMICPDF_TOOL_WORKFLOW_RESEARCH.md) maps documented behavior from Acrobat, PDF-XChange, Foxit and PDF Expert to the current editor. Added text, images and drawn objects still use the overlay model and existing export contract.
+- Text uses Fabric `Textbox` for new objects and keeps legacy `IText` usable. Tap focuses an empty box synchronously, drag sets wrap width, and text history commits on editing exit. Empty drafts leave no object or history step. Selection properties add spacing and wrap width. Ctrl/Cmd+B, I and U style a selected character range while editing.
+- Clipboard events distinguish inline text from object selection. External plain text or raster image clipboard data creates an editable object. Internal copy/cut uses a document-scoped snapshot and an opaque clipboard token. Cross-page paste assigns new IDs and preserve-in-place uses the stored page coordinates. Each cut or paste records one revision.
+- Added image flip, quarter turns and in-place replacement with aspect lock, center alignment and single-layer moves. Shift constrains drawn shapes and angles, Cover area can be dragged, and markup can stay active between gestures. Find and review are reachable from Mark up on desktop and phone.
+- Production build, TypeScript, ESLint and Git whitespace checks passed. Eleven production Chromium tests covered first-tap editing and emulated keyboard contraction, box reflow and cross-page paste, plain-text and image paste, image rotation and replacement, constrained and repeated markup, page assembly and PDF export readback.
+
 # Redesign Slices 5–6 · PDF formats and document workflows · 7 December 2026
 
 - **Export.** Flattened copies remain the default and follow the working page order. For qualified documents on the original page sequence, visual overlay copies retain the original page content and add transparent image layers. Native review copies write text highlights, underlines and notes as PDF annotations. Other marks remain image layers. Notes record resolution as a `Resolved:` prefix in their exported contents. Any covered source content remains in the file.

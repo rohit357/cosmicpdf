@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useEditorStore } from '@/store/editorStore';
+import { pasteCanvasObjects } from '@/lib/editor/clipboard';
 import { hasWorkingChanges, usePdfStore } from '@/store/pdfStore';
 import { useUIStore } from '@/store/uiStore';
 import { useHistoryStore } from '@/store/historyStore';
@@ -38,6 +39,9 @@ export default function Toolbar({ onExport, onOpen, onUndo, onRedo, onWorkflow }
   const openRequest = useRef(0);
   const fileMenu = useRef<HTMLButtonElement>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const hasCopiedObjects = useEditorStore((state) => state.objectClipboard !== null);
+  const canvasReady = useEditorStore((state) => state.canvasPageId !== null);
+  const editing = useUIStore((state) => state.viewMode === 'edit');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -101,6 +105,10 @@ export default function Toolbar({ onExport, onOpen, onUndo, onRedo, onWorkflow }
           <DropdownMenuItem className="md:hidden" disabled={!canUndo || busy} onClick={onUndo}>Undo</DropdownMenuItem>
           <DropdownMenuItem className="md:hidden" disabled={!canRedo || busy} onClick={onRedo}>Redo</DropdownMenuItem>
           <DropdownMenuItem disabled={!hasMarks || organizing} onClick={clearMarks}>Clear marks on this page</DropdownMenuItem>
+          {hasCopiedObjects && ([false, true] as const).map((inPlace) => <DropdownMenuItem key={String(inPlace)}
+            disabled={!canvasReady || !editing || organizing || busy} onClick={() => {
+              void pasteCanvasObjects(inPlace).catch(() => addToast({ type: 'error', message: 'Could not paste these objects.' }));
+            }}>{inPlace ? 'Paste objects in place' : 'Paste objects'}</DropdownMenuItem>)}
           <DropdownMenuItem disabled={organizing} onClick={() => onWorkflow('find')}>Find in PDF</DropdownMenuItem>
           <DropdownMenuItem disabled={organizing} onClick={() => onWorkflow('review')}>Review notes</DropdownMenuItem>
           <DropdownMenuItem disabled={organizing} onClick={() => onWorkflow('form')}>Fill form</DropdownMenuItem>
@@ -135,6 +143,12 @@ export default function Toolbar({ onExport, onOpen, onUndo, onRedo, onWorkflow }
             <dt>Redo</dt><dd><kbd>Ctrl/⌘+Shift+Z</kbd></dd>
             <dt>Export PDF</dt><dd><kbd>Ctrl/⌘+S</kbd></dd>
             <dt>Delete object</dt><dd><kbd>Delete</kbd></dd>
+            <dt>Copy, cut, paste</dt><dd><kbd>Ctrl/⌘+C, X, V</kbd></dd>
+            <dt>Nudge object 1 pt</dt><dd><kbd>Arrow keys</kbd></dd>
+            <dt>Nudge object 10 pt</dt><dd><kbd>Shift+Arrow keys</kbd></dd>
+            <dt>Format highlighted characters</dt><dd><kbd>Ctrl/⌘+B, I, U</kbd></dd>
+            <dt>Finish typing</dt><dd><kbd>Ctrl/⌘+Enter</kbd></dd>
+            <dt>Constrain shape or angle</dt><dd><kbd>Shift+drag</kbd></dd>
           </dl>
         </DialogContent>
       </Dialog>

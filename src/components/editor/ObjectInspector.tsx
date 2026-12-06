@@ -2,9 +2,10 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { alignSelection, editSelection, stackSelection } from '@/lib/canvas/canvasRegistry';
+import { alignSelection, editSelection, replaceSelectedImage, stackSelection, transformSelectedImage } from '@/lib/canvas/canvasRegistry';
 import { commonValue, type ObjectGeometry } from '@/lib/canvas/objectModel';
 import { useEditorStore } from '@/store/editorStore';
+import { useToastStore } from '@/components/ui/ToastProvider';
 
 function PropertyField<T extends number | string>({
   label, value, placeholder, parse, onCommit, inputMode,
@@ -40,7 +41,7 @@ function PropertyField<T extends number | string>({
       <label htmlFor={id}>{label}</label>
       <input id={id} ref={input} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${id}-error` : undefined}
         defaultValue={value} placeholder={placeholder} inputMode={inputMode}
-        className="min-h-8 w-full rounded-md border border-[var(--editor-outline)] px-2 py-1 text-sm tabular-nums text-[var(--editor-text)]"
+        className="min-h-8 w-full rounded-md border border-[var(--editor-outline)] px-2 py-1 text-base tabular-nums text-[var(--editor-text)] md:text-sm"
         onChange={() => { changed.current = true; setInvalid(false); }} onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === 'Enter') { event.preventDefault(); commit(); }
@@ -80,6 +81,8 @@ const geometryFields: { field: keyof ObjectGeometry; label: string; min?: number
 ];
 
 export default function ObjectInspector() {
+  const replacementInput = useRef<HTMLInputElement>(null);
+  const addToast = useToastStore((state) => state.addToast);
   const ids = useEditorStore((state) => state.selectedIds);
   const objects = useEditorStore((state) => state.objects);
   const page = useEditorStore((state) => state.currentPageIndex);
@@ -93,6 +96,8 @@ export default function ObjectInspector() {
   const fontSize = commonValue(selection, 'fontSize');
   const fontFamily = commonValue(selection, 'fontFamily');
   const textAlign = commonValue(selection, 'textAlign');
+  const lineHeight = commonValue(selection, 'lineHeight');
+  const charSpacing = commonValue(selection, 'charSpacing');
   const strokeWidth = commonValue(selection, 'strokeWidth');
   const opacity = commonValue(selection, 'opacity');
 
@@ -131,6 +136,10 @@ export default function ObjectInspector() {
           </label>
           <NumberProperty label="Font size (pt)" min={0.1} value={fontSize}
             onCommit={(value) => editSelection({ field: 'fontSize', value })} />
+          {lineHeight !== undefined && <NumberProperty label="Line spacing (×)" min={0.5} max={5} value={lineHeight}
+            onCommit={(value) => editSelection({ field: 'lineHeight', value })} />}
+          {charSpacing !== undefined && <NumberProperty label="Letter spacing (‰ em)" min={-100} max={1000} value={charSpacing}
+            onCommit={(value) => editSelection({ field: 'charSpacing', value })} />}
           <label className="col-span-2 grid gap-1 text-xs font-medium text-[var(--editor-muted)]">
             Text alignment
             <select className="rounded-md border border-[var(--editor-outline)] p-1 text-sm" value={textAlign ?? ''}
@@ -153,8 +162,8 @@ export default function ObjectInspector() {
       {single && (
         <fieldset className="grid grid-cols-2 gap-3">
           <legend className="mb-2 text-xs font-semibold text-[var(--editor-muted)]">Geometry</legend>
-          {geometryFields.filter(({ field }) => single.kind !== 'Text' || (field !== 'width' && field !== 'height')).map(({ field, label, min }) => (
-            <NumberProperty key={field} label={label} min={min} value={single.geometry[field]}
+          {geometryFields.filter(({ field }) => single.kind !== 'Text' || (field !== 'height' && (single.wraps || field !== 'width'))).map(({ field, label, min }) => (
+            <NumberProperty key={field} label={single.wraps && field === 'width' ? 'Wrap width (pt)' : label} min={min} value={single.geometry[field]}
               onCommit={(value) => editSelection({ field, value })} />
           ))}
           {single.aspectLocked !== undefined && (
@@ -170,10 +179,26 @@ export default function ObjectInspector() {
         <legend className="mb-2 text-xs font-semibold text-[var(--editor-muted)]">Arrange</legend>
         <Button variant="ghost" size="sm" onClick={() => stackSelection('front')}>Bring to front</Button>
         <Button variant="ghost" size="sm" onClick={() => stackSelection('back')}>Send to back</Button>
-        {!single && (['left', 'right', 'top', 'bottom'] as const).map((edge) => (
+        <Button variant="ghost" size="sm" onClick={() => stackSelection('forward')}>Bring forward</Button>
+        <Button variant="ghost" size="sm" onClick={() => stackSelection('backward')}>Send backward</Button>
+        {!single && (['left', 'right', 'top', 'bottom', 'horizontal center', 'vertical center'] as const).map((edge) => (
           <Button key={edge} variant="ghost" size="sm" onClick={() => { void alignSelection(edge); }}>Align {edge}</Button>
         ))}
       </fieldset>
+      {single?.kind === 'Image' && <fieldset className="flex flex-wrap gap-1">
+        <legend className="mb-2 text-xs font-semibold text-[var(--editor-muted)]">Image transform</legend>
+        <input ref={replacementInput} hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void replaceSelectedImage(file).catch((error) => addToast({ type: 'error', message: error instanceof Error ? error.message : 'Could not replace the image.' }));
+          }} />
+        <Button variant="ghost" size="sm" onClick={() => replacementInput.current?.click()}>Replace image</Button>
+        <Button variant="ghost" size="sm" onClick={() => transformSelectedImage('clockwise')}>Rotate right 90°</Button>
+        <Button variant="ghost" size="sm" onClick={() => transformSelectedImage('counterclockwise')}>Rotate left 90°</Button>
+        <Button variant="ghost" size="sm" onClick={() => transformSelectedImage('flip-x')}>Flip horizontally</Button>
+        <Button variant="ghost" size="sm" onClick={() => transformSelectedImage('flip-y')}>Flip vertically</Button>
+      </fieldset>}
     </div>
   );
 }

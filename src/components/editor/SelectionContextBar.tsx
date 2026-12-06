@@ -1,12 +1,14 @@
 'use client';
 
 import { useLayoutEffect, useRef } from 'react';
-import { Bold, Check, Copy, Ellipsis, Palette, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Bold, Check, Copy, Ellipsis, Palette, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useEditorStore } from '@/store/editorStore';
 import { useUIStore } from '@/store/uiStore';
-import { commitActiveCanvas, editSelection, finishCanvasTextEditing, getActiveCanvas, stackSelection } from '@/lib/canvas/canvasRegistry';
+import { commitActiveCanvas, editSelectedText, editSelection, finishCanvasTextEditing, getActiveCanvas, stackSelection } from '@/lib/canvas/canvasRegistry';
+import { copyCanvasObjects } from '@/lib/editor/clipboard';
+import { useToastStore } from '@/components/ui/ToastProvider';
 import { deleteSelectedObject, duplicateSelectedObject } from '@/lib/canvas/fabricManager';
 import { openToolPanel } from '@/lib/editor/toolPanels';
 import { commonValue } from '@/lib/canvas/objectModel';
@@ -27,6 +29,7 @@ export default function SelectionContextBar({ variant }: { variant: 'desktop' | 
   const busy = useEditorStore((state) => state.selectionBusy);
   const zoom = useEditorStore((state) => state.zoom);
   const viewMode = useUIStore((state) => state.viewMode);
+  const addToast = useToastStore((state) => state.addToast);
   const phone = variant === 'phone';
 
   useLayoutEffect(() => {
@@ -97,6 +100,8 @@ export default function SelectionContextBar({ variant }: { variant: 'desktop' | 
         ? 'workspace-mobile-bar flex shrink-0 items-center justify-around border-t border-[var(--editor-divider)] bg-white md:hidden'
         : `absolute z-30 hidden max-w-[calc(100%-1rem)] items-center gap-1 rounded-md border border-[var(--editor-divider)] bg-white p-0.5 shadow-md md:flex ${busy ? 'invisible' : ''}`}>
       {phone && <Button variant="ghost" className="workspace-tool" onClick={deselect} aria-label="Deselect"><Check />Done</Button>}
+      {selected.length === 1 && selected[0].kind === 'Text' && !busy && <Button variant="ghost" className="workspace-icon"
+        aria-label="Edit selected text" title="Edit text" onClick={editSelectedText}><Pencil aria-hidden="true" /></Button>}
       {bold !== undefined && (
         <Button variant="ghost" className="workspace-icon" aria-label="Bold selected text" title="Bold"
           aria-pressed={bold === null ? 'mixed' : bold} onClick={() => editSelection({ field: 'bold', value: bold !== true })}>
@@ -122,6 +127,9 @@ export default function SelectionContextBar({ variant }: { variant: 'desktop' | 
         <DropdownMenuTrigger render={<Button variant="ghost" className="workspace-icon" aria-label="More selection actions" title="More selection actions" />}><Ellipsis /></DropdownMenuTrigger>
         <DropdownMenuContent side={phone ? 'top' : 'bottom'} align="end" className="min-w-44">
           {phone && <DropdownMenuItem onClick={() => void duplicate()}><Copy />Duplicate</DropdownMenuItem>}
+          {(['Copy', 'Cut'] as const).map((action) => <DropdownMenuItem key={action} disabled={busy} onClick={() => {
+            if (copyCanvasObjects(null, action === 'Cut')) addToast({ type: 'success', message: 'Selection copied. Use File → Paste objects.' });
+          }}>{action} objects</DropdownMenuItem>)}
           <DropdownMenuItem onClick={() => stackSelection('front')}>Bring to front</DropdownMenuItem>
           <DropdownMenuItem onClick={() => stackSelection('back')}>Send to back</DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onClick={remove}><Trash2 />Delete</DropdownMenuItem>

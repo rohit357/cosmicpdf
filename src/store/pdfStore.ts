@@ -95,6 +95,7 @@ export const usePdfStore = create<PDFState>((set, get) => ({
       selectionBounds: null,
       selectionBusy: false,
       pendingPlacement: null,
+      objectClipboard: null,
       currentPageIndex: 0,
       zoom: 1,
       fitMode: 'page',

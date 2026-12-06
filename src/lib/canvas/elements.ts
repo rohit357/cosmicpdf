@@ -20,15 +20,22 @@ function getStrokeDashArray(dash: ShapeOptions['strokeDash'], strokeWidth: numbe
  * Create a text element
  */
 export function createTextElement(
-  IText: typeof import('fabric').IText,
+  Textbox: typeof import('fabric').Textbox,
   text: string,
   x: number,
   y: number,
-  options: TextAnnotationOptions
+  options: TextAnnotationOptions,
+  width: number,
 ) {
-  return new IText(text, {
+  return new Textbox(text, {
     left: x,
     top: y,
+    originX: 'left',
+    originY: 'top',
+    width,
+    minWidth: Math.min(24, width),
+    splitByGrapheme: true,
+    strokeWidth: 0,
     fontFamily: options.fontFamily,
     fontSize: options.fontSize,
     fontWeight: options.fontWeight,
@@ -44,6 +51,12 @@ export function createTextElement(
     transparentCorners: false,
     borderColor: '#DC2626',
   });
+}
+
+export function textFrame(x: number, y: number, pageWidth: number, pageHeight: number, width = 360, fontSize = 24) {
+  const left = Math.max(0, Math.min(x, pageWidth - Math.min(width, Math.max(32, 2 * fontSize))));
+  const top = Math.max(0, Math.min(y, pageHeight - fontSize * 1.3));
+  return { left, top, width: Math.max(1, Math.min(width, pageWidth - left)) };
 }
 
 /**
@@ -211,7 +224,8 @@ export async function createImageElement(
   dataUrl: string,
   x: number,
   y: number,
-  maxWidth: number = 300
+  maxWidth: number = 300,
+  maxHeight: number = Infinity,
 ): Promise<import('fabric').FabricImage> {
   const fabric = await import('fabric');
   
@@ -219,7 +233,7 @@ export async function createImageElement(
     const imgElement = new Image();
     imgElement.crossOrigin = 'anonymous';
     imgElement.onload = () => {
-      const scale = maxWidth / imgElement.width;
+      const scale = Math.min(maxWidth / imgElement.naturalWidth, maxHeight / imgElement.naturalHeight);
       const fabricImg = new fabric.FabricImage(imgElement, {
         left: x,
         top: y,
@@ -235,6 +249,15 @@ export async function createImageElement(
     };
     imgElement.onerror = () => reject(new Error('Could not decode the image.'));
     imgElement.src = dataUrl;
+  });
+}
+
+export function readImageFile(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
   });
 }
 

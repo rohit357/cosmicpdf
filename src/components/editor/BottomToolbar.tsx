@@ -9,8 +9,9 @@ import { useEditorStore } from '@/store/editorStore';
 import { useUIStore } from '@/store/uiStore';
 import { insertTools, markupTools, openToolPanel, selectTool, tools } from '@/lib/editor/toolPanels';
 import type { ActiveTool } from '@/types';
+import type { Workflow } from './DocumentWorkflow';
 
-export default function BottomToolbar() {
+export default function BottomToolbar({ onWorkflow }: { onWorkflow: (workflow: Workflow) => void }) {
   const activeTool = useEditorStore((state) => state.activeTool);
   const selected = useEditorStore((state) => state.selectedIds.length);
   const viewMode = useUIStore((state) => state.viewMode);
@@ -63,7 +64,14 @@ export default function BottomToolbar() {
           </SheetHeader>
           {activeSheet === 'pages' && <PageStrip onNavigate={() => setSheet(null)} />}
           {activeSheet === 'objects' && <ObjectsNavigator onNavigate={() => setSheet(null)} />}
-          {activeSheet === 'draw' && <div className="grid grid-cols-2 gap-1 px-3 pb-3">{markupTools.map(toolButton)}</div>}
+          {activeSheet === 'draw' && <div className="grid grid-cols-2 gap-1 px-3 pb-3">
+            {(['find', 'review'] as const).map((workflow) => <button key={workflow} type="button"
+              className="workspace-tool min-h-11 rounded px-3 text-left" onClick={() => {
+                selectTool('select');
+                onWorkflow(workflow);
+              }}>{workflow === 'find' ? 'Find and mark text' : 'Review notes'}</button>)}
+            {markupTools.map(toolButton)}
+          </div>}
           {activeSheet === 'more' && (
             <div className="grid grid-cols-2 gap-1 px-3 pb-3">
               {toolButton('pan')}

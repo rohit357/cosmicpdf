@@ -29,6 +29,7 @@ const highlightColors = [
 
 export default function PropertiesPanel({ compact = false }: { compact?: boolean }) {
   const activeTool = useEditorStore((s) => s.activeTool);
+  const keepMarkupTool = useEditorStore((s) => s.keepMarkupTool);
   const textOptions = useEditorStore((s) => s.textOptions);
   const drawingOptions = useEditorStore((s) => s.drawingOptions);
   const shapeOptions = useEditorStore((s) => s.shapeOptions);
@@ -319,7 +320,7 @@ export default function PropertiesPanel({ compact = false }: { compact?: boolean
           step={1}
         />
         <p className="text-xs text-[#475569] mt-2">
-          {isSheet ? 'Tap' : 'Click'} the page to drop a highlight over the text.
+          Drag over the area to highlight it. A tap places a preset mark.
         </p>
       </div>
     </div>
@@ -448,7 +449,7 @@ export default function PropertiesPanel({ compact = false }: { compact?: boolean
           <span className="text-sm font-medium text-[var(--editor-text)]">Cover area</span>
         </div>
         <p className="text-xs text-[#64748B] leading-relaxed">
-          Place and resize a black rectangle to cover part of the page visually. Original-file tools use the uncovered PDF. This tool does not remove source content.
+          Drag to fit a black rectangle over the area. A tap places a preset rectangle. Covered source content remains in the original PDF and source exports.
         </p>
       </div>
       <div className="text-xs text-[#475569] text-center">
@@ -578,9 +579,16 @@ export default function PropertiesPanel({ compact = false }: { compact?: boolean
   // Don't render this panel if signature/image tools are active (editor page handles those)
   if (!hasPropertiesContent(activeTool)) return null;
 
+  const canRepeat = ['highlight', 'rectangle', 'circle', 'ellipse', 'line', 'arrow', 'redact'].includes(activeTool);
+
   return (
     <div className="bg-white p-4">
       <h3 className="mb-1 text-base font-semibold text-[var(--editor-text)]">{getToolTitle()}</h3>
+      {activeTool === 'text' && <p className="mb-3 text-xs text-[var(--editor-muted)]">Click or tap to type. Drag to set the wrap width.</p>}
+      {canRepeat && <label className="mb-3 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={keepMarkupTool} onChange={(event) => useEditorStore.setState({ keepMarkupTool: event.currentTarget.checked })} />
+        Keep markup tool active
+      </label>}
       <Separator className="mb-4 bg-[var(--editor-divider)]" />
       {renderContent()}
     </div>

@@ -344,7 +344,7 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
       <ToastContainer />
 
       <Toolbar onExport={requestExport} onOpen={requestOpen} onUndo={handleUndo} onRedo={handleRedo} onWorkflow={openWorkflow} />
-      {!organizerOpen && <TaskToolbar />}
+      {!organizerOpen && <TaskToolbar onWorkflow={openWorkflow} />}
       {workflow && <DocumentWorkflow workflow={workflow} onClose={() => {
         if (workflow === 'decorate') setHistoryRestore((revision) => revision + 1);
         setWorkflow(null);
@@ -470,7 +470,7 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
       {!organizerOpen && <>
         <ViewControls />
         <SelectionContextBar variant="phone" />
-        <BottomToolbar />
+        <BottomToolbar onWorkflow={openWorkflow} />
       </>}
 
       <Sheet open={!organizerOpen && activeSheet === 'properties' && viewMode === 'edit' && !!panel}

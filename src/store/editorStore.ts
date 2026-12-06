@@ -17,6 +17,8 @@ interface EditorState {
   selectionBounds: SelectionBounds | null;
   selectionBusy: boolean;
   pendingPlacement: PendingPlacement | null;
+  objectClipboard: { token: string; objects: ClipboardObject[] } | null;
+  keepMarkupTool: boolean;
   currentPageIndex: number;
   zoom: number;
   fitMode: 'width' | 'page' | null;
@@ -34,6 +36,8 @@ interface EditorState {
   setHighlightOptions: (options: Partial<HighlightOptions>) => void;
 }
 
+export type ClipboardObject = import('fabric').SerializedObjectProps & { editorId: string; text?: string };
+
 export const useEditorStore = create<EditorState>((set) => ({
   activeTool: 'select',
   canvasPageId: null,
@@ -42,6 +46,8 @@ export const useEditorStore = create<EditorState>((set) => ({
   selectionBounds: null,
   selectionBusy: false,
   pendingPlacement: null,
+  objectClipboard: null,
+  keepMarkupTool: false,
   currentPageIndex: 0,
   zoom: 1,
   fitMode: 'page',

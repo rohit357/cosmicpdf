@@ -1,4 +1,4 @@
-import type { FabricObject, Group, IText } from 'fabric';
+import type { FabricObject, Group, IText, Textbox } from 'fabric';
 import { DEFAULT_RENDER_SCALE } from '@/lib/pdf/renderer';
 
 export type ObjectKind = 'Text' | 'Image' | 'Signature' | 'Area highlight' | 'Cover area' | 'Shape' | 'Line' | 'Arrow' | 'Ink';
@@ -32,6 +32,9 @@ export interface EditorObject {
   italic?: boolean;
   underline?: boolean;
   textAlign?: string;
+  wraps?: boolean;
+  lineHeight?: number;
+  charSpacing?: number;
 }
 
 export function commonValue<K extends keyof EditorObject>(objects: EditorObject[], key: K): EditorObject[K] | null | undefined {
@@ -48,7 +51,7 @@ export interface SelectionBounds {
 }
 
 export type ObjectEdit =
-  | { field: keyof ObjectGeometry | 'opacity' | 'fontSize' | 'strokeWidth'; value: number }
+  | { field: keyof ObjectGeometry | 'opacity' | 'fontSize' | 'strokeWidth' | 'lineHeight' | 'charSpacing'; value: number }
   | { field: 'fill' | 'stroke' | 'fontFamily' | 'textAlign'; value: string }
   | { field: 'bold' | 'italic' | 'underline' | 'aspectLocked'; value: boolean };
 
@@ -112,6 +115,9 @@ export function describeObject(object: EditorFabricObject, index: number): Edito
     summary.italic = text.fontStyle === 'italic';
     summary.underline = text.underline;
     summary.textAlign = text.textAlign;
+    summary.wraps = text.isType('Textbox');
+    summary.lineHeight = text.lineHeight;
+    summary.charSpacing = text.charSpacing;
     const excerpt = text.text.trim().replace(/\s+/g, ' ').slice(0, 40);
     if (excerpt) summary.name += ` · ${excerpt}`;
   }
@@ -120,6 +126,11 @@ export function describeObject(object: EditorFabricObject, index: number): Edito
 
 function setGeometry(object: FabricObject, summary: EditorObject, field: keyof ObjectGeometry, value: number) {
   const frame = { ...summary.geometry, [field]: value };
+  if (field === 'width' && summary.wraps) {
+    const text = object as Textbox;
+    text.set('width', Math.max(text.minWidth, value * scale / text.scaleX));
+    return;
+  }
   if (field === 'width' || field === 'height') {
     const previous = summary.geometry[field];
     if (previous <= 0 || value <= 0) return;
@@ -176,6 +187,8 @@ export function editObject(object: EditorFabricObject, edit: ObjectEdit) {
         case 'italic': text.set('fontStyle', value ? 'italic' : 'normal'); break;
         case 'underline': text.set('underline', value); break;
         case 'textAlign': text.set('textAlign', value); break;
+        case 'lineHeight': text.set('lineHeight', value); break;
+        case 'charSpacing': text.set('charSpacing', value); break;
       }
     }
   }
