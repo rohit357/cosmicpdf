@@ -1,143 +1,101 @@
 'use client';
-/* eslint-disable @next/next/no-img-element -- page images are local blob URLs; next/image not applicable */
-
-// ==========================================
-// COSMIC PDF - Continuous Scroll View
-// Read-only vertical stack of all pages (like a traditional PDF reader).
-// Additive: does not touch the fabric edit canvas. Clicking a page returns to
-// edit mode focused on that page.
-// ==========================================
+/* eslint-disable @next/next/no-img-element -- page previews are local blob URLs */
 
 import { useEffect, useRef, useState } from 'react';
+import { Pencil } from 'lucide-react';
 import { usePdfStore } from '@/store/pdfStore';
 import { useEditorStore } from '@/store/editorStore';
 import { useUIStore } from '@/store/uiStore';
 import { compositePage } from '@/lib/canvas/composite';
-import { Pencil } from 'lucide-react';
+import type { WorkingPage } from '@/types';
+
+function ReadingPage({ page, index, total, current, marks, onEdit }: {
+  page: WorkingPage;
+  index: number;
+  total: number;
+  current: boolean;
+  marks?: string;
+  onEdit: () => void;
+}) {
+  const frame = useRef<HTMLButtonElement>(null);
+  const [windowId, setWindowId] = useState(0);
+  const [visible, setVisible] = useState(false);
+  const [composited, setComposited] = useState<{ page: WorkingPage; marks: string; windowId: number; url: string }>();
+
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setWindowId((id) => id + 1);
+      setVisible(entry.isIntersecting);
+    }, { root: element.closest('[data-reading-scrollport]'), rootMargin: '320px 0px' });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!visible || !marks) return;
+    let released = false;
+    let owned: string | undefined;
+    void compositePage(page, marks, { maxEdge: 1280 }).then((url) => {
+      if (released) URL.revokeObjectURL(url);
+      else {
+        owned = url;
+        setComposited({ page, marks, windowId, url });
+      }
+    }).catch(() => {
+      // The plain page remains available if its overlay could not be prepared.
+    });
+    return () => {
+      released = true;
+      if (owned) URL.revokeObjectURL(owned);
+    };
+  }, [marks, page, visible, windowId]);
+
+  const source = composited?.page === page && composited.marks === marks && composited.windowId === windowId
+    ? composited.url : page.imageDataUrl;
+  return (
+    <div data-reading-page={index} className="w-full max-w-[820px]">
+      <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--editor-muted)]">
+        <span>Page {index + 1} / {total}</span>
+        <button onClick={onEdit} className="workspace-tool inline-flex items-center gap-1 rounded-md px-2 py-1"
+          title="Edit this page">
+          <Pencil className="size-3" /> Edit
+        </button>
+      </div>
+      <button ref={frame} onClick={onEdit} title={`Edit page ${index + 1}`}
+        aria-label={`Edit page ${index + 1}`}
+        className={`block w-full overflow-hidden rounded-lg bg-white shadow-sm ${current ? 'ring-2 ring-[var(--editor-primary)] ring-offset-2' : ''}`}
+        style={{ aspectRatio: page.width / page.height }}>
+        {visible && <img src={source} alt={`Page ${index + 1}`} className="h-full w-full object-contain" draggable={false} />}
+      </button>
+    </div>
+  );
+}
 
 export default function ScrollView() {
   const pages = usePdfStore((s) => s.pages);
   const canvasStates = usePdfStore((s) => s.canvasStates);
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex);
-  const setCurrentPage = useEditorStore((s) => s.setCurrentPage);
-  const setViewMode = useUIStore((s) => s.setViewMode);
+  const container = useRef<HTMLDivElement>(null);
 
-  // Composited (background + annotations) image URLs, keyed by page index.
-  // Pages without annotations fall back to the plain page image.
-  const [composited, setComposited] = useState<Record<string, string>>({});
-  const ownedUrlsRef = useRef<string[]>([]);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const activePageRef = useRef<HTMLDivElement>(null);
-
-  // Build composites for annotated pages. Runs when the annotation set changes.
   useEffect(() => {
-    let cancelled = false;
-
-    const run = async () => {
-      const next: Record<string, string> = {};
-      const owned: string[] = [];
-      for (const page of pages) {
-        const json = canvasStates[page.id];
-        if (!json) continue; // no annotations → use plain image via fallback
-        try {
-          const url = await compositePage(page, json);
-          if (cancelled) {
-            URL.revokeObjectURL(url);
-            owned.forEach((previous) => URL.revokeObjectURL(previous));
-            return;
-          }
-          next[page.id] = url;
-          if (url.startsWith('blob:')) owned.push(url);
-        } catch (err) {
-          console.error('Failed to composite page', page.id, err);
-        }
-      }
-      if (cancelled) {
-        owned.forEach((u) => URL.revokeObjectURL(u));
-        return;
-      }
-      // Release any previously owned URLs before swapping in the new set.
-      ownedUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
-      ownedUrlsRef.current = owned;
-      setComposited(next);
-    };
-
-    run();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [pages, canvasStates]);
-
-  // Revoke owned composite URLs on unmount.
-  useEffect(() => {
-    return () => {
-      ownedUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
-      ownedUrlsRef.current = [];
-    };
-  }, []);
-
-  // Scroll the current page into view when entering scroll mode.
-  useEffect(() => {
-    activePageRef.current?.scrollIntoView({ block: 'start' });
+    const scrollport = container.current;
+    const target = scrollport?.querySelector<HTMLElement>(`[data-reading-page="${currentPageIndex}"]`);
+    if (scrollport && target) scrollport.scrollTop = target.offsetTop;
   }, [currentPageIndex]);
 
-  const openInEditor = (index: number) => {
-    setCurrentPage(index);
-    setViewMode('edit');
-  };
-
-  if (pages.length === 0) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-[#F1F5F9] text-sm text-[#64748B]">
-        No pages to display.
-      </div>
-    );
-  }
-
+  if (!pages.length) return <p className="p-4 text-center">No pages to display.</p>;
   return (
-    <div ref={containerRef} className="flex-1 overflow-auto bg-[#F1F5F9] py-6">
+    <div ref={container} data-reading-scrollport className="relative flex-1 overflow-auto bg-[var(--editor-canvas)] py-6">
       <div className="mx-auto flex flex-col items-center gap-6 px-4">
-        {pages.map((page, index) => {
-          const src = composited[page.id] ?? page.imageDataUrl;
-          const isActive = index === currentPageIndex;
-          return (
-            <div
-              key={page.id}
-              ref={isActive ? activePageRef : undefined}
-              className="w-full max-w-[820px]"
-            >
-              {/* Page label */}
-              <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[#64748B]">
-                <span>Page {index + 1} / {pages.length}</span>
-                <button
-                  onClick={() => openInEditor(index)}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[#DC2626] hover:bg-[#DC2626]/10 transition-colors"
-                  title="Edit this page"
-                >
-                  <Pencil className="w-3 h-3" /> Edit
-                </button>
-              </div>
-              {/* Page image (click to edit) */}
-              <button
-                onClick={() => openInEditor(index)}
-                className={`block w-full rounded-lg overflow-hidden bg-white shadow-md transition-all hover:shadow-xl ${
-                  isActive ? 'ring-2 ring-[#DC2626] ring-offset-2' : ''
-                }`}
-                title={`Edit page ${index + 1}`}
-              >
-                <img
-                  src={src}
-                  alt={`Page ${index + 1}`}
-                  loading="lazy"
-                  className="w-full h-auto"
-                  style={{ aspectRatio: `${page.width} / ${page.height}` }}
-                  draggable={false}
-                />
-              </button>
-            </div>
-          );
-        })}
+        {pages.map((page, index) => (
+          <ReadingPage key={page.id} page={page} marks={canvasStates[page.id]} index={index} total={pages.length}
+            current={index === currentPageIndex} onEdit={() => {
+              useEditorStore.getState().setCurrentPage(index);
+              useUIStore.getState().setViewMode('edit');
+            }} />
+        ))}
       </div>
     </div>
   );

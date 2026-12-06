@@ -56,6 +56,7 @@ export interface PDFPageData {
 
 export interface WorkingPage extends PDFPageData {
   id: string;
+  workingTurns?: number;
 }
 
 export interface PageRevision {

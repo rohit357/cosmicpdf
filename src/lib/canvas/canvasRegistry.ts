@@ -13,11 +13,17 @@ let active: { canvas: FabricCanvas; sessionId: number; page: WorkingPage } | und
 export function setActiveCanvas(canvas: FabricCanvas) {
   const { sessionId, pages } = usePdfStore.getState();
   const page = pages[useEditorStore.getState().currentPageIndex];
-  if (page) active = { canvas, sessionId, page };
+  if (page) {
+    active = { canvas, sessionId, page };
+    useEditorStore.setState({ canvasPageId: page.id });
+  }
 }
 
 export function clearActiveCanvas(canvas: FabricCanvas) {
-  if (active?.canvas === canvas) active = undefined;
+  if (active?.canvas === canvas) {
+    active = undefined;
+    useEditorStore.setState({ canvasPageId: null });
+  }
 }
 
 export function getActiveCanvas() {

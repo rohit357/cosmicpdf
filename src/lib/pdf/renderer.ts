@@ -14,7 +14,7 @@ export const DEFAULT_RENDER_SCALE = 2;
 let pdfjsLib: typeof import('pdfjs-dist') | null = null;
 let initPromise: Promise<typeof import('pdfjs-dist')> | null = null;
 
-async function getPdfjs() {
+export async function getPdfjs() {
   if (pdfjsLib) return pdfjsLib;
   if (initPromise) return initPromise;
 
@@ -67,6 +67,23 @@ function canvasToObjectURL(
   });
 }
 
+async function renderPageToObjectURL(
+  page: import('pdfjs-dist').PDFPageProxy,
+  viewport: import('pdfjs-dist').PageViewport,
+): Promise<string> {
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  try {
+    await renderPageToCanvas(page, canvas, viewport);
+    return await canvasToObjectURL(canvas);
+  } finally {
+    // The encoded blob owns its pixels. Release the decoded canvas immediately.
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 /**
  * Render every page of a PDF one at a time, invoking `onPage` as each page
  * finishes. The pdf.js document is opened once and reused for all pages, and
@@ -111,19 +128,12 @@ export async function renderPDFProgressive(
       const viewport = page.getViewport({ scale });
       const thumbViewport = page.getViewport({ scale: thumbScale });
 
-      const canvas = document.createElement('canvas');
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await renderPageToCanvas(page, canvas, viewport);
-      const imageDataUrl = await canvasToObjectURL(canvas);
+      let imageDataUrl: string | undefined;
       let thumbnailDataUrl: string | undefined;
       try {
+        imageDataUrl = await renderPageToObjectURL(page, viewport);
         signal?.throwIfAborted();
-        const thumbCanvas = document.createElement('canvas');
-        thumbCanvas.width = thumbViewport.width;
-        thumbCanvas.height = thumbViewport.height;
-        await renderPageToCanvas(page, thumbCanvas, thumbViewport);
-        thumbnailDataUrl = await canvasToObjectURL(thumbCanvas);
+        thumbnailDataUrl = await renderPageToObjectURL(page, thumbViewport);
         signal?.throwIfAborted();
 
         await options.onPage({
@@ -134,7 +144,7 @@ export async function renderPDFProgressive(
           thumbnailDataUrl,
         }, doc.numPages);
       } catch (error) {
-        URL.revokeObjectURL(imageDataUrl);
+        if (imageDataUrl) URL.revokeObjectURL(imageDataUrl);
         if (thumbnailDataUrl) URL.revokeObjectURL(thumbnailDataUrl);
         throw error;
       } finally {

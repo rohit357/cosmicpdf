@@ -108,7 +108,8 @@ export async function rotateWorkingPages(
     try {
       signal.throwIfAborted();
       const thumbnailDataUrl = await rotateImage(page.thumbnailDataUrl, clockwise);
-      const rotated = { ...page, width: page.height, height: page.width, imageDataUrl, thumbnailDataUrl };
+      const rotated = { ...page, workingTurns: ((page.workingTurns ?? 0) + (clockwise ? 1 : 3)) % 4,
+        width: page.height, height: page.width, imageDataUrl, thumbnailDataUrl };
       created.push(rotated);
       pages.push(rotated);
     } catch (error) {

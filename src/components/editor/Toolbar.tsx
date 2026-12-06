@@ -2,6 +2,7 @@
 
 import { useRef, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import type { Workflow } from './DocumentWorkflow';
 import { ArrowLeft, ChevronDown, Download, Redo2, Undo2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -22,9 +23,10 @@ interface ToolbarProps {
   onOpen: (name: string, bytes: Uint8Array) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onWorkflow: (workflow: Workflow) => void;
 }
 
-export default function Toolbar({ onExport, onOpen, onUndo, onRedo }: ToolbarProps) {
+export default function Toolbar({ onExport, onOpen, onUndo, onRedo, onWorkflow }: ToolbarProps) {
   const fileName = usePdfStore((s) => s.fileName);
   const hasMarks = usePdfStore((s) => Object.keys(s.canvasStates).length > 0);
   const dirty = usePdfStore(hasWorkingChanges);
@@ -99,6 +101,10 @@ export default function Toolbar({ onExport, onOpen, onUndo, onRedo }: ToolbarPro
           <DropdownMenuItem className="md:hidden" disabled={!canUndo || busy} onClick={onUndo}>Undo</DropdownMenuItem>
           <DropdownMenuItem className="md:hidden" disabled={!canRedo || busy} onClick={onRedo}>Redo</DropdownMenuItem>
           <DropdownMenuItem disabled={!hasMarks || organizing} onClick={clearMarks}>Clear marks on this page</DropdownMenuItem>
+          <DropdownMenuItem disabled={organizing} onClick={() => onWorkflow('find')}>Find in PDF</DropdownMenuItem>
+          <DropdownMenuItem disabled={organizing} onClick={() => onWorkflow('review')}>Review notes</DropdownMenuItem>
+          <DropdownMenuItem disabled={organizing} onClick={() => onWorkflow('form')}>Fill form</DropdownMenuItem>
+          <DropdownMenuItem disabled={organizing} onClick={() => onWorkflow('decorate')}>Headers, footers and watermark</DropdownMenuItem>
           <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>Keyboard shortcuts</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>

@@ -18,11 +18,12 @@ import type { PDFPageData } from '@/types';
 export async function compositePage(
   page: PDFPageData,
   annotationJSON: string | undefined,
-  options?: { thumbnail: boolean },
+  options?: { thumbnail?: boolean; transparent?: boolean; maxEdge?: number },
 ): Promise<string> {
   const source = options?.thumbnail ? page.thumbnailDataUrl : page.imageDataUrl;
   if (!annotationJSON) return source;
-  const zoom = options?.thumbnail ? Math.min(1, 128 / Math.max(page.width, page.height)) : 1;
+  const maxEdge = options?.thumbnail ? 128 : options?.maxEdge;
+  const zoom = maxEdge ? Math.min(1, maxEdge / Math.max(page.width, page.height)) : 1;
 
   const fabric = await getFabric();
 
@@ -34,7 +35,7 @@ export async function compositePage(
   const staticCanvas = new fabric.StaticCanvas(el, {
     width: el.width,
     height: el.height,
-    enableRetinaScaling: !options?.thumbnail,
+    enableRetinaScaling: !maxEdge,
     renderOnAddRemove: false,
   });
 
@@ -43,7 +44,8 @@ export async function compositePage(
     await staticCanvas.loadFromJSON(annotationJSON);
     if (zoom !== 1) staticCanvas.setZoom(zoom);
 
-    await new Promise<void>((resolve, reject) => {
+    if (options?.transparent) staticCanvas.renderAll();
+    else await new Promise<void>((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
         const bg = new fabric.FabricImage(img, {

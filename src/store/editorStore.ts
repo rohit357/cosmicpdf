@@ -11,6 +11,7 @@ export interface PendingPlacement {
 
 interface EditorState {
   activeTool: ActiveTool;
+  canvasPageId: string | null;
   objects: EditorObject[];
   selectedIds: string[];
   selectionBounds: SelectionBounds | null;
@@ -35,6 +36,7 @@ interface EditorState {
 
 export const useEditorStore = create<EditorState>((set) => ({
   activeTool: 'select',
+  canvasPageId: null,
   objects: [],
   selectedIds: [],
   selectionBounds: null,

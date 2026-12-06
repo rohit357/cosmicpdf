@@ -53,7 +53,7 @@ export type ObjectEdit =
   | { field: 'bold' | 'italic' | 'underline' | 'aspectLocked'; value: boolean };
 
 const scale = DEFAULT_RENDER_SCALE;
-export const objectProperties = ['editorId', 'editorKind', 'editorAspectLocked'];
+export const objectProperties = ['editorId', 'editorKind', 'editorAspectLocked', 'editorReview'];
 
 function newObjectId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');

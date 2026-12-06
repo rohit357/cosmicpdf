@@ -89,6 +89,7 @@ export const usePdfStore = create<PDFState>((set, get) => ({
     useHistoryStore.getState().clear();
     useEditorStore.setState({
       activeTool: 'select',
+      canvasPageId: null,
       objects: [],
       selectedIds: [],
       selectionBounds: null,

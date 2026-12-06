@@ -22,8 +22,10 @@ import ViewControls from '@/components/editor/ViewControls';
 import ObjectInspector from '@/components/editor/ObjectInspector';
 import PageOrganizer from '@/components/editor/PageOrganizer';
 import { X } from 'lucide-react';
+import type { Workflow } from '@/components/editor/DocumentWorkflow';
 
 // Dynamically import heavy UI components
+const DocumentWorkflow = dynamic(() => import('@/components/editor/DocumentWorkflow'), { ssr: false });
 const Sidebar = dynamic(() => import('@/components/editor/Sidebar'), { ssr: false });
 const Toolbar = dynamic(() => import('@/components/editor/Toolbar'), { ssr: false });
 const CanvasEditor = dynamic(() => import('@/components/editor/Canvas'), { ssr: false });
@@ -71,6 +73,9 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
     return () => viewport.removeEventListener('resize', update);
   }, []);
   const [dialog, setDialog] = useState<'export' | 'replace' | 'export-before-replace' | null>(null);
+  const [workflow, setWorkflow] = useState<Workflow | null>(null);
+  const [exportFormat, setExportFormat] = useState<'flattened' | 'source' | 'native'>('flattened');
+  const [qualification, setQualification] = useState<{ bytes: Uint8Array; reason: string | null }>();
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState(false);
   const exportJob = useRef<AbortController | null>(null);
@@ -85,10 +90,26 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   const addPage = usePdfStore((s) => s.addPage);
   const pages = usePdfStore((s) => s.pages);
   const fileName = usePdfStore((s) => s.fileName);
+  const originalOrder = usePdfStore((s) => s.pages === s.sourcePages);
+  const reviewMarks = usePdfStore((s) => Object.values(s.canvasStates).some((json) => json.includes('"editorReview":')));
   const pageCount = usePdfStore((s) => s.pageCount);
   const organizerOpen = useUIStore((s) => s.organizerOpen);
   const readyToExport = pageCount > 0 && pages.length === pageCount;
-  const exportName = `${fileName?.replace(/\.pdf$/i, '') || 'cosmic-pdf'}-flattened.pdf`;
+  const suffix = exportFormat === 'flattened' ? 'flattened' : exportFormat === 'native' ? 'review' : 'marked';
+  const exportName = `${fileName?.replace(/\.pdf$/i, '') || 'cosmic-pdf'}-${suffix}.pdf`;
+  const canPreserve = originalOrder && qualification?.bytes === pdfBytes && qualification.reason === null;
+  const openForExport = dialog === 'export' || dialog === 'export-before-replace';
+
+  useEffect(() => {
+    if (!openForExport || !readyToExport || !originalOrder || qualification?.bytes === pdfBytes) return;
+    let active = true;
+    void import('@/lib/pdf/sourceExport').then(({ loadSourceDocument }) => loadSourceDocument(pdfBytes, pages))
+      .then(() => { if (active) setQualification({ bytes: pdfBytes, reason: null }); })
+      .catch((error) => {
+        if (active) setQualification({ bytes: pdfBytes, reason: error instanceof Error ? error.message : 'Source export is unavailable.' });
+      });
+    return () => { active = false; };
+  }, [openForExport, readyToExport, originalOrder, qualification?.bytes, pdfBytes, pages]);
 
   const activeTool = useEditorStore((s) => s.activeTool);
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex);
@@ -173,7 +194,7 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   }, [sessionId, pdfBytes, renderAttempt, addPage, addToast]);
 
   const applyHistory = useCallback((direction: 'undo' | 'redo') => {
-    if (dialog || usePdfStore.getState().sessionId !== sessionId || useUIStore.getState().organizerBusy) return;
+    if (dialog || workflow || usePdfStore.getState().sessionId !== sessionId || useUIStore.getState().organizerBusy) return;
     finishCanvasTextEditing();
     const edit = useHistoryStore.getState()[direction]();
     if (!edit) return;
@@ -192,7 +213,7 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
       useEditorStore.setState({ currentPageIndex: index, selectedIds: [], selectionBounds: null, selectionBusy: false });
     }
     setHistoryRestore((revision) => revision + 1);
-  }, [dialog, sessionId]);
+  }, [dialog, workflow, sessionId]);
 
   const handleUndo = useCallback(() => applyHistory('undo'), [applyHistory]);
   const handleRedo = useCallback(() => applyHistory('redo'), [applyHistory]);
@@ -213,11 +234,12 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   };
 
   const requestExport = useCallback(() => {
-    if (exportJob.current || dialog || useUIStore.getState().organizerBusy) return;
+    if (exportJob.current || dialog || workflow || useUIStore.getState().organizerBusy) return;
     finishCanvasTextEditing();
     setExportError(false);
+    setExportFormat('flattened');
     setDialog('export');
-  }, [dialog]);
+  }, [dialog, workflow]);
 
   const closeDialog = () => {
     exportJob.current?.abort();
@@ -226,7 +248,7 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   };
 
   const handleExport = async () => {
-    if (exportJob.current || !readyToExport) return;
+    if (exportJob.current || !readyToExport || (exportFormat !== 'flattened' && !canPreserve)) return;
     finishCanvasTextEditing();
     const revision = usePdfStore.getState();
     if (revision.sessionId !== sessionId) return;
@@ -235,8 +257,16 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
     setExportError(false);
     setIsExporting(true);
     try {
-      const { exportFlattenedPDF } = await import('@/lib/pdf/exporter');
-      const output = await exportFlattenedPDF(revision.pages, revision.canvasStates, revision.pageCount, controller.signal);
+      let output: Uint8Array;
+      if (exportFormat === 'flattened') {
+        const { exportFlattenedPDF } = await import('@/lib/pdf/exporter');
+        output = await exportFlattenedPDF(revision.pages, revision.canvasStates, revision.pageCount, controller.signal);
+      } else {
+        if (!revision.pdfBytes || revision.pages !== revision.sourcePages) throw new Error('The original page sequence is required.');
+        const { exportSourcePDF } = await import('@/lib/pdf/sourceExport');
+        output = await exportSourcePDF(revision.pdfBytes, revision.pages, revision.canvasStates, controller.signal,
+          { native: exportFormat === 'native' });
+      }
       if (controller.signal.aborted || usePdfStore.getState().sessionId !== sessionId) return;
       downloadPDF(output, exportName);
       addToast({ type: 'success', message: 'Download started.' });
@@ -251,6 +281,24 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
       if (usePdfStore.getState().sessionId === sessionId) setIsExporting(false);
     }
   };
+
+  const openWorkflow = useCallback((next: Workflow) => {
+    if (dialog || workflow || useUIStore.getState().organizerOpen) return;
+    finishCanvasTextEditing();
+    setWorkflow(next);
+  }, [dialog, workflow]);
+
+  useEffect(() => {
+    const find = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+      if (dialog || workflow || useUIStore.getState().organizerOpen) return;
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], [role=dialog]')) return;
+      event.preventDefault();
+      openWorkflow('find');
+    };
+    window.addEventListener('keydown', find);
+    return () => window.removeEventListener('keydown', find);
+  }, [dialog, workflow, openWorkflow]);
 
   const preparePlacement = (kind: 'Image' | 'Signature', dataUrl: string, opacity = 1) => {
     if (usePdfStore.getState().sessionId !== sessionId) return;
@@ -295,8 +343,12 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
     <div ref={workspaceRef} className="editor-workspace flex flex-col overflow-hidden" style={{ height: 'var(--editor-keyboard-height, 100dvh)' }}>
       <ToastContainer />
 
-      <Toolbar onExport={requestExport} onOpen={requestOpen} onUndo={handleUndo} onRedo={handleRedo} />
+      <Toolbar onExport={requestExport} onOpen={requestOpen} onUndo={handleUndo} onRedo={handleRedo} onWorkflow={openWorkflow} />
       {!organizerOpen && <TaskToolbar />}
+      {workflow && <DocumentWorkflow workflow={workflow} onClose={() => {
+        if (workflow === 'decorate') setHistoryRestore((revision) => revision + 1);
+        setWorkflow(null);
+      }} />}
 
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open) closeDialog(); }}>
         <DialogContent>
@@ -308,16 +360,39 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
               <DialogFooter>
                 <Button variant="outline" onClick={closeDialog}>Keep editing</Button>
                 <Button variant="outline" onClick={replaceDocument}>Discard and open</Button>
-                <Button disabled={!readyToExport} onClick={() => setDialog('export-before-replace')}>Export copy</Button>
+                <Button disabled={!readyToExport} onClick={() => { setExportFormat('flattened'); setExportError(false); setDialog('export-before-replace'); }}>Export copy</Button>
               </DialogFooter>
             </>
           ) : (
             <>
-              <DialogTitle>Flatten to page images</DialogTitle>
+              <DialogTitle>{exportFormat === 'flattened' ? 'Flatten to page images' : exportFormat === 'native' ? 'Native review annotations' : 'Preserve source pages'}</DialogTitle>
               <DialogDescription>
                 {exportName}. {pageCount > 0 ? `${pageCount} ${pageCount === 1 ? 'page' : 'pages'}. ` : ''}
-                The copy shows your visible marks. Text selection, links, fillable fields and editable annotations are lost.
+                {exportFormat === 'flattened'
+                  ? 'The copy shows your visible marks. Text selection, links, fillable fields and editable annotations are lost.'
+                  : exportFormat === 'native'
+                    ? 'Source text stays searchable. Review notes, text highlights and underlines are PDF annotations. Other marks are visual overlays. Covered source content remains in the file.'
+                    : 'Source text stays searchable. Added marks are visual overlays. Covered source content remains in the file.'}
               </DialogDescription>
+              {canPreserve && (
+                <label className="grid gap-1 text-sm">Output format
+                  <select disabled={isExporting} value={exportFormat} className="rounded border p-2 text-base"
+                    onChange={(event) => {
+                      const format = event.currentTarget.value;
+                      if (format === 'flattened' || format === 'source' || format === 'native') setExportFormat(format);
+                      setExportError(false);
+                    }}>
+                    <option value="flattened">Flattened PDF</option>
+                    <option value="source">Source PDF with visual overlays</option>
+                    {reviewMarks && <option value="native">Source PDF with native review annotations</option>}
+                  </select>
+                </label>
+              )}
+              {readyToExport && !canPreserve && (
+                <p className="text-xs text-[var(--editor-muted)]">{!originalOrder
+                  ? 'Page assembly changes require a flattened copy.'
+                  : qualification?.reason || 'Checking source export compatibility…'}</p>
+              )}
               {!readyToExport && <p role="status">{renderFailed
                 ? 'Close Export and retry rendering before downloading.'
                 : 'Download becomes available when all pages are ready.'}</p>}
@@ -325,8 +400,8 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
               {exportError && <p role="alert">Couldn’t export the PDF. Your edits are still in this tab. Try again.</p>}
               <DialogFooter>
                 <Button variant="outline" onClick={closeDialog}>Cancel</Button>
-                <Button disabled={!readyToExport || isExporting} onClick={handleExport}>
-                  {exportError ? 'Retry download' : 'Download flattened copy'}
+                <Button disabled={!readyToExport || isExporting || (exportFormat !== 'flattened' && !canPreserve)} onClick={handleExport}>
+                  {exportError ? 'Retry download' : exportFormat === 'flattened' ? 'Download flattened copy' : 'Download source copy'}
                 </Button>
               </DialogFooter>
             </>
