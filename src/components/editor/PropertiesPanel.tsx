@@ -27,7 +27,7 @@ const highlightColors = [
   '#38BDF8', '#818CF8', '#F472B6', '#FB7185', '#FB923C',
 ];
 
-export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'panel' | 'sheet' }) {
+export default function PropertiesPanel({ compact = false }: { compact?: boolean }) {
   const activeTool = useEditorStore((s) => s.activeTool);
   const textOptions = useEditorStore((s) => s.textOptions);
   const drawingOptions = useEditorStore((s) => s.drawingOptions);
@@ -40,18 +40,18 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
 
   // Phone bottom sheet: no hardware keyboard and no sidebar, so keyboard hints
   // and "sidebar" wording are wrong there. Desktop copy stays as-is.
-  const isSheet = variant === 'sheet';
+  const isSheet = compact;
 
   const renderTextProperties = () => (
     <div className="space-y-5">
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Font Family
         </label>
         <select
           value={textOptions.fontFamily}
           onChange={(e) => setTextOptions({ fontFamily: e.target.value })}
-          className="w-full bg-[#0F172A] border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-[#DC2626]"
+          className="w-full bg-[#F1F4F7] border border-[var(--editor-outline)] rounded-lg px-3 py-2 text-sm text-[var(--editor-text)] focus:outline-none focus:ring-1 focus:ring-[var(--editor-focus)]"
         >
           {fontFamilies.map((font) => (
             <option key={font} value={font}>{font}</option>
@@ -60,7 +60,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Font Size: {textOptions.fontSize}px
         </label>
         <Slider
@@ -74,14 +74,14 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Style
         </label>
         <div className="flex gap-1">
           <Button
             variant={textOptions.fontWeight === 'bold' ? 'default' : 'ghost'}
             size="icon"
-            className={`h-8 w-8 ${textOptions.fontWeight === 'bold' ? 'bg-[#DC2626] text-white' : 'text-[#94A3B8] hover:text-white'}`}
+            className={`h-8 w-8 ${textOptions.fontWeight === 'bold' ? 'bg-[var(--editor-primary)] text-white' : 'text-[var(--editor-muted)] hover:text-[var(--editor-text)]'}`}
             onClick={() =>
               setTextOptions({
                 fontWeight: textOptions.fontWeight === 'bold' ? 'normal' : 'bold',
@@ -93,7 +93,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
           <Button
             variant={textOptions.fontStyle === 'italic' ? 'default' : 'ghost'}
             size="icon"
-            className={`h-8 w-8 ${textOptions.fontStyle === 'italic' ? 'bg-[#DC2626] text-white' : 'text-[#94A3B8] hover:text-white'}`}
+            className={`h-8 w-8 ${textOptions.fontStyle === 'italic' ? 'bg-[var(--editor-primary)] text-white' : 'text-[var(--editor-muted)] hover:text-[var(--editor-text)]'}`}
             onClick={() =>
               setTextOptions({
                 fontStyle: textOptions.fontStyle === 'italic' ? 'normal' : 'italic',
@@ -105,7 +105,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
           <Button
             variant={textOptions.underline ? 'default' : 'ghost'}
             size="icon"
-            className={`h-8 w-8 ${textOptions.underline ? 'bg-[#DC2626] text-white' : 'text-[#94A3B8] hover:text-white'}`}
+            className={`h-8 w-8 ${textOptions.underline ? 'bg-[var(--editor-primary)] text-white' : 'text-[var(--editor-muted)] hover:text-[var(--editor-text)]'}`}
             onClick={() => setTextOptions({ underline: !textOptions.underline })}
           >
             <Underline className="w-3.5 h-3.5" />
@@ -114,7 +114,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Color
         </label>
         <div className="grid grid-cols-5 gap-2">
@@ -125,8 +125,8 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
               aria-label={`Text color ${color}`}
               aria-pressed={textOptions.fill === color}
               className={`w-7 h-7 rounded-md border-2 transition-all ${textOptions.fill === color
-                  ? 'border-[#DC2626] scale-110'
-                  : 'border-white/10 hover:border-white/30'
+                  ? 'border-[var(--editor-primary)] scale-110'
+                  : 'border-[var(--editor-outline)] hover:border-[var(--editor-primary)]'
                 }`}
               style={{ backgroundColor: color }}
             />
@@ -146,7 +146,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Opacity: {Math.round(textOptions.opacity * 100)}%
         </label>
         <Slider
@@ -164,7 +164,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
     <div className="space-y-5">
       {/* Brush Type Selector */}
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Brush Type
         </label>
         <div className="flex gap-1">
@@ -178,8 +178,8 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
               onClick={() => setDrawingOptions({ brushType: brush.type })}
               className={`flex-1 flex flex-col items-center gap-1 py-2 px-1 rounded-lg text-xs transition-all ${
                 drawingOptions.brushType === brush.type
-                  ? 'bg-[#DC2626]/20 text-[#DC2626] ring-1 ring-[#DC2626]/50'
-                  : 'text-[#94A3B8] hover:text-white hover:bg-white/5'
+                  ? 'bg-[var(--editor-primary)]/20 text-[var(--editor-danger)] ring-1 ring-[var(--editor-focus)]/50'
+                  : 'text-[var(--editor-muted)] hover:text-[var(--editor-text)] hover:bg-[var(--editor-selected)]'
               }`}
             >
               <span className="text-base">{brush.icon}</span>
@@ -191,10 +191,10 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
 
       {/* Live Brush Preview */}
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Preview
         </label>
-        <div className="flex items-center justify-center h-12 bg-[#0F172A] rounded-lg border border-white/5">
+        <div className="flex items-center justify-center h-12 bg-[#F1F4F7] rounded-lg border border-[var(--editor-divider)]">
           <div
             className="rounded-full transition-all duration-150"
             style={{
@@ -211,7 +211,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Color
         </label>
         <div className="grid grid-cols-5 gap-2">
@@ -222,8 +222,8 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
               aria-label={`Brush color ${color}`}
               aria-pressed={drawingOptions.color === color}
               className={`w-7 h-7 rounded-md border-2 transition-all ${drawingOptions.color === color
-                  ? 'border-[#DC2626] scale-110'
-                  : 'border-white/10 hover:border-white/30'
+                  ? 'border-[var(--editor-primary)] scale-110'
+                  : 'border-[var(--editor-outline)] hover:border-[var(--editor-primary)]'
                 }`}
               style={{ backgroundColor: color }}
             />
@@ -243,7 +243,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Brush Width: {drawingOptions.width}px
         </label>
         <Slider
@@ -256,7 +256,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Opacity: {Math.round(drawingOptions.opacity * 100)}%
         </label>
         <Slider
@@ -276,7 +276,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
   const renderHighlightProperties = () => (
     <div className="space-y-5">
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Highlight Color
         </label>
         <div className="grid grid-cols-5 gap-2">
@@ -287,8 +287,8 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
               aria-label={`Highlight color ${color}`}
               aria-pressed={highlightOptions.color === color}
               className={`w-7 h-7 rounded-md border-2 transition-all ${highlightOptions.color === color
-                  ? 'border-[#DC2626] scale-110'
-                  : 'border-white/10 hover:border-white/30'
+                  ? 'border-[var(--editor-primary)] scale-110'
+                  : 'border-[var(--editor-outline)] hover:border-[var(--editor-primary)]'
                 }`}
               style={{ backgroundColor: color }}
             />
@@ -308,7 +308,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Opacity: {Math.round(highlightOptions.opacity * 100)}%
         </label>
         <Slider
@@ -328,7 +328,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
   const renderShapeProperties = () => (
     <div className="space-y-5">
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Fill Color
         </label>
         <div className="flex items-center gap-2">
@@ -342,7 +342,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
           <span className="text-xs text-[#64748B]">{shapeOptions.fill}</span>
           <Button
             variant="ghost"
-            className="h-6 px-2 text-xs text-[#94A3B8] hover:text-white"
+            className="h-6 px-2 text-xs text-[var(--editor-muted)] hover:text-[var(--editor-text)]"
             onClick={() => setShapeOptions({ fill: 'transparent' })}
           >
             No Fill
@@ -351,7 +351,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Stroke Color
         </label>
         <div className="grid grid-cols-5 gap-2">
@@ -362,8 +362,8 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
               aria-label={`Stroke color ${color}`}
               aria-pressed={shapeOptions.stroke === color}
               className={`w-7 h-7 rounded-md border-2 transition-all ${shapeOptions.stroke === color
-                  ? 'border-[#DC2626] scale-110'
-                  : 'border-white/10 hover:border-white/30'
+                  ? 'border-[var(--editor-primary)] scale-110'
+                  : 'border-[var(--editor-outline)] hover:border-[var(--editor-primary)]'
                 }`}
               style={{ backgroundColor: color }}
             />
@@ -373,7 +373,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
 
       {/* Stroke Style Selector */}
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Stroke Style
         </label>
         <div className="flex gap-1">
@@ -387,8 +387,8 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
               onClick={() => setShapeOptions({ strokeDash: style.type })}
               className={`flex-1 flex flex-col items-center gap-1.5 py-2 px-1 rounded-lg text-xs transition-all ${
                 shapeOptions.strokeDash === style.type
-                  ? 'bg-[#DC2626]/20 text-[#DC2626] ring-1 ring-[#DC2626]/50'
-                  : 'text-[#94A3B8] hover:text-white hover:bg-white/5'
+                  ? 'bg-[var(--editor-primary)]/20 text-[var(--editor-danger)] ring-1 ring-[var(--editor-focus)]/50'
+                  : 'text-[var(--editor-muted)] hover:text-[var(--editor-text)] hover:bg-[var(--editor-selected)]'
               }`}
             >
               {/* Visual line preview */}
@@ -411,7 +411,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Stroke Width: {shapeOptions.strokeWidth}px
         </label>
         <Slider
@@ -424,7 +424,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       </div>
 
       <div>
-        <label className="text-xs font-medium text-[#94A3B8] uppercase tracking-wide mb-2 block">
+        <label className="text-xs font-medium text-[var(--editor-muted)] uppercase tracking-wide mb-2 block">
           Opacity: {Math.round(shapeOptions.opacity * 100)}%
         </label>
         <Slider
@@ -440,12 +440,12 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
 
   const renderRedactProperties = () => (
     <div className="space-y-4">
-      <div className="p-4 bg-[#0F172A] rounded-lg border border-white/5">
+      <div className="p-4 bg-[#F1F4F7] rounded-lg border border-[var(--editor-divider)]">
         <div className="flex items-center gap-3 mb-2">
-          <div className="w-8 h-8 bg-[#DC2626]/10 rounded-lg flex items-center justify-center">
+          <div className="w-8 h-8 bg-[var(--editor-primary)]/10 rounded-lg flex items-center justify-center">
             <span className="text-lg">🔒</span>
           </div>
-          <span className="text-sm font-medium text-white">Cover area</span>
+          <span className="text-sm font-medium text-[var(--editor-text)]">Cover area</span>
         </div>
         <p className="text-xs text-[#64748B] leading-relaxed">
           Place and resize a black rectangle to cover part of the page visually. Original-file tools use the uncovered PDF. This tool does not remove source content.
@@ -454,15 +454,15 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       <div className="text-xs text-[#475569] text-center">
         {isSheet
           ? 'Tip: switch to the Select tool to move or resize the box'
-          : <>Tip: Use <kbd className="px-1.5 py-0.5 bg-[#0F172A] rounded text-[#94A3B8] border border-white/10">Select</kbd> tool to resize after placing</>}
+          : <>Tip: Use <kbd className="px-1.5 py-0.5 bg-[#F1F4F7] rounded text-[var(--editor-muted)] border border-[var(--editor-outline)]">Select</kbd> tool to resize after placing</>}
       </div>
     </div>
   );
 
   const getToolTitle = () => {
     switch (activeTool) {
-      case 'text': return 'Text Properties';
-      case 'highlight': return 'Highlight';
+      case 'text': return 'New text defaults';
+      case 'highlight': return 'Area highlight defaults';
       case 'pen': return 'Pen Tool';
       case 'eraser': return 'Eraser';
       case 'rectangle': case 'circle': case 'ellipse': case 'line': case 'arrow': return 'Shape Properties';
@@ -497,12 +497,12 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       case 'eraser':
         return (
           <div className="space-y-4">
-            <div className="p-4 bg-[#0F172A] rounded-lg border border-white/5">
+            <div className="p-4 bg-[#F1F4F7] rounded-lg border border-[var(--editor-divider)]">
               <div className="flex items-center gap-3 mb-2">
-                <div className="w-8 h-8 bg-[#DC2626]/10 rounded-lg flex items-center justify-center">
+                <div className="w-8 h-8 bg-[var(--editor-primary)]/10 rounded-lg flex items-center justify-center">
                   <span className="text-lg">🧹</span>
                 </div>
-                <span className="text-sm font-medium text-white">{isSheet ? 'Tap to Erase' : 'Click to Erase'}</span>
+                <span className="text-sm font-medium text-[var(--editor-text)]">{isSheet ? 'Tap to Erase' : 'Click to Erase'}</span>
               </div>
               <p className="text-xs text-[#64748B] leading-relaxed">
                 {isSheet ? 'Tap' : 'Click on'} any object on the canvas to remove it. Drag to erase several in one stroke. Works on shapes, text, drawings, images, and signatures.
@@ -511,7 +511,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
             <div className="text-xs text-[#475569] text-center">
               {isSheet
                 ? 'Tip: you can also select an object and use Delete in the selection bar'
-                : <>Tip: You can also select an object and press <kbd className="px-1.5 py-0.5 bg-[#0F172A] rounded text-[#94A3B8] border border-white/10">Delete</kbd></>}
+                : <>Tip: You can also select an object and press <kbd className="px-1.5 py-0.5 bg-[#F1F4F7] rounded text-[var(--editor-muted)] border border-[var(--editor-outline)]">Delete</kbd></>}
             </div>
           </div>
         );
@@ -541,7 +541,7 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
         return (
           <>
             {activeTool !== 'img-to-pdf' && (
-              <p className="mb-3 text-sm text-[#CBD5E1]">
+              <p className="mb-3 text-sm text-[var(--editor-muted)]">
                 Uses the original PDF. Downloaded copies exclude marks added in this tab.
               </p>
             )}
@@ -551,22 +551,22 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
       default:
         return (
           <div className="space-y-4">
-            <div className="p-4 bg-[#0F172A] rounded-lg border border-white/5">
-              <p className="text-sm text-[#94A3B8] leading-relaxed">
+            <div className="p-4 bg-[#F1F4F7] rounded-lg border border-[var(--editor-divider)]">
+              <p className="text-sm text-[var(--editor-muted)] leading-relaxed">
                 {isSheet
                   ? 'Pick a tool from the bar below to see its options here.'
-                  : 'Select a tool from the sidebar to see its properties and options here.'}
+                  : 'Select a tool from the task toolbar to see its properties and options here.'}
               </p>
             </div>
             {/* Keyboard shortcuts are meaningless on a touch device — omitted in the sheet. */}
             {!isSheet && (
               <div className="space-y-2">
                 <p className="text-xs font-medium text-[#64748B] uppercase tracking-wide">Keyboard Shortcuts</p>
-                <div className="space-y-1.5 text-xs text-[#94A3B8]">
-                  <div className="flex justify-between"><span>Undo</span><kbd className="px-1.5 py-0.5 bg-[#0F172A] rounded border border-white/10">Ctrl+Z</kbd></div>
-                  <div className="flex justify-between"><span>Redo</span><kbd className="px-1.5 py-0.5 bg-[#0F172A] rounded border border-white/10">Ctrl+Y</kbd></div>
-                  <div className="flex justify-between"><span>Export PDF</span><kbd className="px-1.5 py-0.5 bg-[#0F172A] rounded border border-white/10">Ctrl+S</kbd></div>
-                  <div className="flex justify-between"><span>Delete Object</span><kbd className="px-1.5 py-0.5 bg-[#0F172A] rounded border border-white/10">Del</kbd></div>
+                <div className="space-y-1.5 text-xs text-[var(--editor-muted)]">
+                  <div className="flex justify-between"><span>Undo</span><kbd className="px-1.5 py-0.5 bg-[#F1F4F7] rounded border border-[var(--editor-outline)]">Ctrl+Z</kbd></div>
+                  <div className="flex justify-between"><span>Redo</span><kbd className="px-1.5 py-0.5 bg-[#F1F4F7] rounded border border-[var(--editor-outline)]">Ctrl+Y</kbd></div>
+                  <div className="flex justify-between"><span>Export PDF</span><kbd className="px-1.5 py-0.5 bg-[#F1F4F7] rounded border border-[var(--editor-outline)]">Ctrl+S</kbd></div>
+                  <div className="flex justify-between"><span>Delete Object</span><kbd className="px-1.5 py-0.5 bg-[#F1F4F7] rounded border border-[var(--editor-outline)]">Del</kbd></div>
                 </div>
               </div>
             )}
@@ -578,25 +578,11 @@ export default function PropertiesPanel({ variant = 'panel' }: { variant?: 'pane
   // Don't render this panel if signature/image tools are active (editor page handles those)
   if (!hasPropertiesContent(activeTool)) return null;
 
-  // 'sheet' variant: same content, no fixed-width aside — the phone bottom
-  // sheet supplies the container. Desktop 'panel' markup is untouched.
-  if (variant === 'sheet') {
-    return (
-      <div className="bg-[#1E293B] p-4 rounded-t-2xl">
-        <h3 className="text-sm font-semibold text-white mb-1">{getToolTitle()}</h3>
-        <Separator className="bg-white/10 mb-4" />
-        {renderContent()}
-      </div>
-    );
-  }
-
   return (
-    <aside className="w-[250px] bg-[#1E293B] h-full overflow-y-auto shrink-0 border-l border-white/5">
-      <div className="p-4">
-        <h3 className="text-sm font-semibold text-white mb-1">{getToolTitle()}</h3>
-        <Separator className="bg-white/10 mb-4" />
-        {renderContent()}
-      </div>
-    </aside>
+    <div className="bg-white p-4">
+      <h3 className="mb-1 text-base font-semibold text-[var(--editor-text)]">{getToolTitle()}</h3>
+      <Separator className="mb-4 bg-[var(--editor-divider)]" />
+      {renderContent()}
+    </div>
   );
 }

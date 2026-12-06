@@ -6,6 +6,7 @@ interface EditorState {
   selectedElementId: string | null;
   currentPageIndex: number;
   zoom: number;
+  fitMode: 'width' | 'page' | null;
   textOptions: TextAnnotationOptions;
   drawingOptions: DrawingOptions;
   shapeOptions: ShapeOptions;
@@ -30,6 +31,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   selectedElementId: null,
   currentPageIndex: 0,
   zoom: 1,
+  fitMode: 'page',
   signatureDataUrl: null,
   imageDataUrl: null,
 
@@ -69,7 +71,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   setActiveTool: (tool) => set({ activeTool: tool }),
   setSelectedElement: (id) => set({ selectedElementId: id }),
   setCurrentPage: (index) => set({ currentPageIndex: index }),
-  setZoom: (zoom) => set({ zoom: Math.max(0.25, Math.min(3, zoom)) }),
+  setZoom: (zoom) => set({ zoom: Math.max(0.05, Math.min(3, zoom)), fitMode: null }),
   setTextOptions: (options) =>
     set((state) => ({ textOptions: { ...state.textOptions, ...options } })),
   setDrawingOptions: (options) =>

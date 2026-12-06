@@ -13,7 +13,7 @@ export type ViewMode = 'edit' | 'scroll';
  * sheet is open at a time — opening one implicitly closes the rest.
  * Desktop layout ignores this entirely.
  */
-export type ActiveSheet = 'draw' | 'shapes' | 'more' | 'properties' | null;
+export type ActiveSheet = 'draw' | 'more' | 'pages' | 'properties' | null;
 
 interface UIState {
   sidebarOpen: boolean;
@@ -38,8 +38,8 @@ interface UIState {
 let toastCounter = 0;
 
 export const useUIStore = create<UIState>((set) => ({
-  sidebarOpen: true,
-  propertiesPanelOpen: true,
+  sidebarOpen: false,
+  propertiesPanelOpen: false,
   viewMode: 'edit',
   activeSheet: null,
   loading: false,

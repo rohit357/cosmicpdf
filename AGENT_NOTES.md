@@ -17,6 +17,16 @@ Note: `node_modules/next/dist/docs/` is the authoritative Next.js reference per 
 
 Data flow: upload → session-scoped bytes in pdfStore → PDF.js progressively renders PNG blob URLs → Fabric displays the active page and saves overlay-only JSON → offscreen compositor → flattened PDF via pdf-lib.
 
+# Redesign Slice 2 · Hybrid shell and navigation · 6 December 2026
+
+Slice 1 and the approved design documents are on `origin/main` at `67a1763`. Slice 2 is in the working tree.
+
+- The document header owns File, undo/redo and Export. Desktop and phone tools share the catalog in `src/lib/editor/toolPanels.ts`. Image and signature preparation still use the existing components, and signature entry opens the requested tab. File utilities still operate on the original PDF and disclose that scope.
+- Pages opens a thumbnail rail on desktop and a sheet on phones. The view bar owns page entry, navigation, Read/Edit and zoom. The canvas measures its scroll viewport for Fit width and Fit page. Its layout frame matches the scaled page dimensions so zoomed page edges remain reachable. Phone selection actions take the place of the tool row.
+- Wide desktop can dock the navigator and tool options. Tablet allows one dock, with an overlay for tool options when a dock would reduce the canvas below the width budget. Phone sheet state transfers when crossing the desktop breakpoint.
+- Source lint, TypeScript, Git whitespace check and the production build passed. Chromium exercised 320, 375, 768, 1024 and 1440 px widths, measured fit, page navigation, keyboard tool movement, signature tab selection, utility discovery, rotation copy, undo/redo and flattened downloads. Injected render interruption and retry coverage also passed on the new shell.
+- Physical-device gesture and software keyboard behavior still need validation. Selection-bound properties, precision geometry and the Objects navigator belong to Slice 3. Page organization and additional export formats retain their existing release gates.
+
 # Redesign Slice 1 · Document Correctness · 6 December 2026
 
 Direction C is approved. This slice implements the correctness requirements in [the component mapping](COSMICPDF_COMPONENT_MAPPING.md) within the current interface.

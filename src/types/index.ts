@@ -13,6 +13,7 @@ export type ToolCategory =
 
 export type ActiveTool =
   | 'select'
+  | 'pan'
   | 'text'
   | 'highlight'
   | 'signature-draw'

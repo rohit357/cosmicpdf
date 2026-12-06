@@ -57,22 +57,22 @@ export default function SelectionContextBar() {
     <div
       aria-label="Selection actions"
       role="toolbar"
-      className="md:hidden h-12 bg-[#F8FAFC] border-t border-[#E2E8F0] flex items-stretch shrink-0"
+      className="workspace-mobile-bar flex shrink-0 items-stretch border-t border-[var(--editor-divider)] bg-white md:hidden"
     >
       <button className={actionClass} onClick={handleDelete} aria-label="Delete selected object">
-        <Trash2 className="w-4 h-4 text-[#DC2626]" />
-        <span className="text-[10px] font-medium text-[#DC2626]">Delete</span>
+        <Trash2 className="w-4 h-4 text-[var(--editor-danger)]" />
+        <span className="text-xs font-medium text-[var(--editor-danger)]">Delete</span>
       </button>
       <button className={actionClass} onClick={handleDuplicate} aria-label="Duplicate selected object">
         <Copy className="w-4 h-4" />
-        <span className="text-[10px] font-medium">Duplicate</span>
+        <span className="text-xs font-medium">Duplicate</span>
       </button>
       {/* NOTE: no "Style" action yet — PropertiesPanel edits tool defaults, not
           the selected object (same on desktop). Adding live object styling is a
           feature, not a re-housing; deferred rather than shipping a dead button. */}
       <button className={actionClass} onClick={handleDone} aria-label="Deselect">
         <Check className="w-4 h-4" />
-        <span className="text-[10px] font-medium">Done</span>
+        <span className="text-xs font-medium">Done</span>
       </button>
     </div>
   );

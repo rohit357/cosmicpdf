@@ -76,17 +76,17 @@ export default function ImageStamp({ onPlace }: ImageStampProps) {
 
   return (
     <div className="p-4">
-      <h3 className="text-sm font-semibold text-white mb-1">Image Stamp</h3>
-      <Separator className="bg-white/10 mb-4" />
+      <h3 className="text-sm font-semibold text-[var(--editor-text)] mb-1">Image Stamp</h3>
+      <Separator className="bg-[var(--editor-divider)] mb-4" />
 
       {/* Upload area */}
       {!imageDataUrl ? (
         <div
           onClick={() => fileInputRef.current?.click()}
-          className="border-2 border-dashed border-white/10 rounded-xl p-8 text-center hover:border-[#DC2626]/30 transition-colors cursor-pointer"
+          className="border-2 border-dashed border-[var(--editor-outline)] rounded-xl p-8 text-center hover:border-[var(--editor-primary)]/30 transition-colors cursor-pointer"
         >
           <ImagePlus className="w-10 h-10 text-[#64748B] mx-auto mb-3" />
-          <p className="text-sm text-[#94A3B8] mb-1">Upload an image</p>
+          <p className="text-sm text-[var(--editor-muted)] mb-1">Upload an image</p>
           <p className="text-xs text-[#475569]">PNG, JPG, WEBP up to 100MB</p>
           <input
             ref={fileInputRef}
@@ -99,7 +99,7 @@ export default function ImageStamp({ onPlace }: ImageStampProps) {
       ) : (
         <div className="space-y-4">
           {/* Preview */}
-          <div className="relative rounded-lg overflow-hidden border border-white/10 bg-[#0F172A]">
+          <div className="relative rounded-lg overflow-hidden border border-[var(--editor-outline)] bg-[#F1F4F7]">
             <div
               className="checkerboard p-2"
               style={{
@@ -121,7 +121,7 @@ export default function ImageStamp({ onPlace }: ImageStampProps) {
           <Button
             onClick={handleRemoveBg}
             disabled={isRemovingBg}
-            className="w-full bg-gradient-to-r from-[#7C3AED] to-[#DC2626] hover:opacity-90 text-white"
+            className="w-full bg-[var(--editor-primary)] hover:opacity-90 text-white"
           >
             {isRemovingBg ? (
               <>
@@ -137,9 +137,9 @@ export default function ImageStamp({ onPlace }: ImageStampProps) {
           </Button>
 
           {isRemovingBg && (
-            <div className="w-full bg-[#0F172A] rounded-full h-1.5">
+            <div className="w-full bg-[#F1F4F7] rounded-full h-1.5">
               <div
-                className="bg-[#DC2626] h-1.5 rounded-full transition-all duration-300"
+                className="bg-[var(--editor-primary)] h-1.5 rounded-full transition-all duration-300"
                 style={{ width: `${bgProgress}%` }}
               />
             </div>
@@ -147,7 +147,7 @@ export default function ImageStamp({ onPlace }: ImageStampProps) {
 
           {/* Opacity */}
           <div>
-            <label className="text-xs font-medium text-[#94A3B8] mb-2 block">
+            <label className="text-xs font-medium text-[var(--editor-muted)] mb-2 block">
               Opacity: {Math.round(opacity * 100)}%
             </label>
             <Slider
@@ -168,13 +168,13 @@ export default function ImageStamp({ onPlace }: ImageStampProps) {
                 setImageDataUrl(null);
                 if (fileInputRef.current) fileInputRef.current.value = '';
               }}
-              className="text-[#94A3B8] hover:text-white"
+              className="text-[var(--editor-muted)] hover:text-[var(--editor-text)]"
             >
               Change
             </Button>
             <Button
               onClick={handlePlace}
-              className="flex-1 bg-[#DC2626] hover:bg-[#B91C1C] text-white"
+              className="flex-1 bg-[var(--editor-primary)] hover:bg-[var(--editor-primary-hover)] text-white"
             >
               Place on PDF
             </Button>

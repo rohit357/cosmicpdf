@@ -47,10 +47,11 @@ function resetDocumentControls() {
     selectedElementId: null,
     currentPageIndex: 0,
     zoom: 1,
+    fitMode: 'page',
     signatureDataUrl: null,
     imageDataUrl: null,
   });
-  useUIStore.setState({ viewMode: 'edit', activeSheet: null });
+  useUIStore.setState({ viewMode: 'edit', activeSheet: null, sidebarOpen: false, propertiesPanelOpen: false });
 }
 
 export const usePdfStore = create<PDFState>((set, get) => ({

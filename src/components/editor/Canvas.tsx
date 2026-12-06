@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { useEditorStore } from '@/store/editorStore';
 import { usePdfStore } from '@/store/pdfStore';
 import { commitCanvasEdit, getActiveCanvas, setActiveCanvas } from '@/lib/canvas/canvasRegistry';
@@ -19,6 +19,9 @@ const CLICK_PLACE_TOOLS = ['text', 'highlight', 'redact'];
 export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const canvasElRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const pageFrameRef = useRef<HTMLDivElement>(null);
+  const centerRef = useRef({ x: 0.5, y: 0.5 });
+  const panPointer = useRef<{ id: number; x: number; y: number } | null>(null);
   const [isReady, setIsReady] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -42,6 +45,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const activeTool = useEditorStore((s) => s.activeTool);
   const zoom = useEditorStore((s) => s.zoom);
   const setZoom = useEditorStore((s) => s.setZoom);
+  const fitMode = useEditorStore((s) => s.fitMode);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
   const setSelectedElement = useEditorStore((s) => s.setSelectedElement);
   const drawingOptions = useEditorStore((s) => s.drawingOptions);
@@ -53,6 +57,44 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   const sessionId = usePdfStore((s) => s.sessionId);
 
   const currentPage = pages[currentPageIndex];
+
+  const rememberCenter = useCallback(() => {
+    const viewport = containerRef.current;
+    const frame = pageFrameRef.current;
+    if (!viewport || !frame?.offsetWidth || !frame.offsetHeight) return;
+    centerRef.current = {
+      x: (viewport.scrollLeft + viewport.clientWidth / 2 - frame.offsetLeft) / frame.offsetWidth,
+      y: (viewport.scrollTop + viewport.clientHeight / 2 - frame.offsetTop) / frame.offsetHeight,
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const viewport = containerRef.current;
+    const frame = pageFrameRef.current;
+    if (!viewport || !frame || !currentPage) return;
+
+    const fitOrCenter = () => {
+      if (!viewport.clientWidth || !viewport.clientHeight) return;
+      if (fitMode) {
+        const margin = parseFloat(getComputedStyle(viewport).getPropertyValue('--editor-page-margin')) || 0;
+        const widthScale = (viewport.clientWidth - 2 * margin) / currentPage.width;
+        const heightScale = (viewport.clientHeight - 2 * margin) / currentPage.height;
+        const target = fitMode === 'page' ? Math.min(widthScale, heightScale) : widthScale;
+        const nextZoom = Math.min(3, Math.max(0.01, target));
+        if (nextZoom !== useEditorStore.getState().zoom) useEditorStore.setState({ zoom: nextZoom });
+        return;
+      }
+
+      const center = centerRef.current;
+      viewport.scrollLeft = frame.offsetLeft + frame.offsetWidth * center.x - viewport.clientWidth / 2;
+      viewport.scrollTop = frame.offsetTop + frame.offsetHeight * center.y - viewport.clientHeight / 2;
+    };
+
+    fitOrCenter();
+    const observer = new ResizeObserver(fitOrCenter);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [currentPage, fitMode, zoom]);
 
   // Reset hasPlaced when tool changes
   useEffect(() => {
@@ -463,6 +505,21 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [canvasRef, saveState, switchToSelect]);
 
+  const startPan = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch' || event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    panPointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  };
+
+  const movePan = (event: React.PointerEvent<HTMLDivElement>) => {
+    const pointer = panPointer.current;
+    const viewport = containerRef.current;
+    if (!viewport || pointer?.id !== event.pointerId) return;
+    viewport.scrollLeft += pointer.x - event.clientX;
+    viewport.scrollTop += pointer.y - event.clientY;
+    panPointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  };
+
   // Determine cursor based on active tool
   const getCursor = () => {
     if (DRAG_DRAW_TOOLS.includes(activeTool)) return 'crosshair';
@@ -505,7 +562,7 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
         Math.hypot(e.clientX - last.x, e.clientY - last.y) < 32
       ) {
         lastTapRef.current = null;
-        setZoom(zoom < 1.25 ? 1.5 : 1);
+        setZoom(zoom < 0.625 ? 0.75 : 0.5);
       } else {
         lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
       }
@@ -539,38 +596,41 @@ export default function CanvasEditor({ canvasRef }: CanvasEditorProps) {
   return (
     <div
       ref={containerRef}
-      className="flex-1 overflow-auto bg-[#F1F5F9] flex items-center justify-center p-2 md:p-8"
+      className="relative min-h-0 flex-1 overflow-auto bg-[var(--editor-canvas)] [scrollbar-gutter:stable]"
+      onScroll={rememberCenter}
       style={{ touchAction: 'pan-x pan-y' }}
       onPointerDown={handleContainerPointerDown}
       onPointerMove={handleContainerPointerMove}
       onPointerUp={handleContainerPointerUp}
       onPointerCancel={handleContainerPointerUp}
     >
-      <div
-        className="relative shadow-2xl"
-        style={{
-          transform: `scale(${zoom})`,
-          transformOrigin: 'center center',
+      <div className="flex h-max min-h-full w-max min-w-full items-center justify-center p-[var(--editor-page-margin)]">
+        <div ref={pageFrameRef} className="relative shrink-0 overflow-hidden bg-white shadow-sm" style={{
+          width: (currentPage?.width ?? 0) * zoom,
+          height: (currentPage?.height ?? 0) * zoom,
           visibility: isReady ? 'visible' : 'hidden',
-        }}
-      >
-        <canvas ref={canvasElRef} />
-
-        {/* Transparent overlay that captures pointer events for draw/place/eraser
-            tools. Prevents events from reaching Fabric's internal handlers to
-            avoid accidentally selecting existing objects while placing new ones.
-            touchAction 'none' stops the browser from scrolling/zooming the page
-            when drawing with a finger. */}
-        {isReady && needsOverlay && (
-          <div
-            className="absolute inset-0 z-10"
-            style={{ cursor: getCursor(), touchAction: 'none' }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-          />
-        )}
+        }}>
+          <div className="absolute left-0 top-0"
+            style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
+            <canvas ref={canvasElRef} />
+            {isReady && needsOverlay && (
+              <div className="absolute inset-0 z-10"
+                style={{ cursor: getCursor(), touchAction: 'none' }}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+              />
+            )}
+            {isReady && activeTool === 'pan' && (
+              <div className="absolute inset-0 z-10 cursor-grab active:cursor-grabbing"
+                onPointerDown={startPan}
+                onPointerMove={movePan}
+                onLostPointerCapture={() => { panPointer.current = null; }}
+              />
+            )}
+          </div>
+        </div>
       </div>
 
       {!isReady && (

@@ -16,13 +16,15 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { commitCanvasEdit, finishCanvasTextEditing } from '@/lib/canvas/canvasRegistry';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
-import { SIGNATURE_TOOLS, IMAGE_TOOLS, hasPropertiesContent } from '@/lib/editor/toolPanels';
+import { tools } from '@/lib/editor/toolPanels';
+import TaskToolbar from '@/components/editor/TaskToolbar';
+import ViewControls from '@/components/editor/ViewControls';
+import { X } from 'lucide-react';
 
 // Dynamically import heavy UI components
 const Sidebar = dynamic(() => import('@/components/editor/Sidebar'), { ssr: false });
 const Toolbar = dynamic(() => import('@/components/editor/Toolbar'), { ssr: false });
 const CanvasEditor = dynamic(() => import('@/components/editor/Canvas'), { ssr: false });
-const PageStrip = dynamic(() => import('@/components/editor/PageStrip'), { ssr: false });
 const BottomToolbar = dynamic(() => import('@/components/editor/BottomToolbar'), { ssr: false });
 const SelectionContextBar = dynamic(() => import('@/components/editor/SelectionContextBar'), { ssr: false });
 const PropertiesPanel = dynamic(() => import('@/components/editor/PropertiesPanel'), { ssr: false });
@@ -69,24 +71,39 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   const [historyRestore, setHistoryRestore] = useState(0);
 
   const propertiesPanelOpen = useUIStore((s) => s.propertiesPanelOpen);
-  const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
   const viewMode = useUIStore((s) => s.viewMode);
   const activeSheet = useUIStore((s) => s.activeSheet);
   const setActiveSheet = useUIStore((s) => s.setActiveSheet);
 
   const addToast = useToastStore((s) => s.addToast);
 
-  // Auto-close sidebar on mobile
   useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth < 768) {
-        setSidebarOpen(false);
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const wide = window.matchMedia('(min-width: 1200px)');
+    const reconcilePanels = () => {
+      const ui = useUIStore.getState();
+      if (!desktop.matches) {
+        useUIStore.setState({
+          sidebarOpen: false,
+          propertiesPanelOpen: false,
+          activeSheet: ui.propertiesPanelOpen ? 'properties' : ui.sidebarOpen ? 'pages' : ui.activeSheet,
+        });
+      } else {
+        useUIStore.setState({
+          activeSheet: null,
+          propertiesPanelOpen: ui.propertiesPanelOpen || ui.activeSheet === 'properties',
+          sidebarOpen: (!wide.matches && (ui.propertiesPanelOpen || ui.activeSheet === 'properties'))
+            ? false : ui.sidebarOpen || ui.activeSheet === 'pages',
+        });
       }
     };
-    handleResize(); // Check on mount
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [setSidebarOpen]);
+    desktop.addEventListener('change', reconcilePanels);
+    wide.addEventListener('change', reconcilePanels);
+    return () => {
+      desktop.removeEventListener('change', reconcilePanels);
+      wide.removeEventListener('change', reconcilePanels);
+    };
+  }, []);
 
   useEffect(() => {
     const startIndex = usePdfStore.getState().pages.length;
@@ -108,14 +125,6 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
             if (!isCurrent()) return;
             setRenderProgress({ done: page.pageIndex + 1, total });
 
-            if (page.pageIndex === 0) {
-              const isMobile = window.innerWidth < 768;
-              const sidebarW = isMobile ? 0 : 220;
-              const propsW = useUIStore.getState().propertiesPanelOpen ? 250 : 0;
-              const padding = isMobile ? 16 : 64;
-              const fitZoom = (window.innerWidth - sidebarW - propsW - padding) / page.width;
-              useEditorStore.getState().setZoom(Math.max(0.3, Math.min(1, fitZoom)));
-            }
           },
         });
         if (isCurrent()) {
@@ -268,15 +277,27 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleUndo, handleRedo]);
 
-  const showSignaturePanel = SIGNATURE_TOOLS.includes(activeTool);
-  const showImagePanel = IMAGE_TOOLS.includes(activeTool);
-  const showRightPanel = propertiesPanelOpen;
+  const panel = tools[activeTool].panel;
+  const panelTitle = panel === 'defaults' ? 'Tool options' : tools[activeTool].label;
+  const closeToolPanel = () => {
+    useUIStore.setState({ propertiesPanelOpen: false });
+    document.querySelector<HTMLElement>('[data-tool-options]')?.focus();
+  };
+  const renderPanel = (compact: boolean) => {
+    if (panel === 'signature') {
+      const initialTab = activeTool === 'signature-type' ? 'type' : activeTool === 'signature-upload' ? 'upload' : 'draw';
+      return <SignaturePad key={initialTab} initialTab={initialTab} onPlace={handleSignaturePlace} />;
+    }
+    if (panel === 'image') return <ImageStamp onPlace={handleImagePlace} />;
+    return <PropertiesPanel compact={compact} />;
+  };
 
   return (
-    <div className="h-dvh flex flex-col overflow-hidden">
+    <div className="editor-workspace flex h-dvh flex-col overflow-hidden">
       <ToastContainer />
 
       <Toolbar onExport={requestExport} onOpen={requestOpen} onUndo={handleUndo} onRedo={handleRedo} />
+      <TaskToolbar />
 
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open) closeDialog(); }}>
         <DialogContent>
@@ -334,74 +355,40 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
         </div>
       )}
 
-      {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
 
-        {/* Center: edit canvas (kept mounted to preserve fabric state) and,
-            in scroll mode, a read-only continuous page preview on top. */}
-        <div className="flex-1 flex flex-col overflow-hidden min-w-0 relative">
-          <div className={`flex-1 flex flex-col overflow-hidden min-w-0 ${viewMode === 'scroll' ? 'hidden' : ''}`}>
+        <main id="editor-document" aria-label="PDF document" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className={`min-h-0 flex-1 flex-col overflow-hidden ${viewMode === 'scroll' ? 'hidden' : 'flex'}`}>
             <CanvasEditor key={`${currentPageIndex}:${historyRestore}`} canvasRef={canvasRef} />
-            <PageStrip />
           </div>
           {viewMode === 'scroll' && <ScrollView />}
-          {/* Phone-only chrome: selection actions above the bottom navigation */}
-          <SelectionContextBar />
-          <BottomToolbar onUndo={handleUndo} onRedo={handleRedo} />
-        </div>
+        </main>
 
-        {/* Right Panel — hidden on mobile unless propertiesPanelOpen.
-            Not shown in scroll mode (read-only preview has no properties).
-            On phones the signature/image overlay stops above the bottom
-            navigation, otherwise it covered the tool slots and the only way
-            out of the tool was the leftmost buttons. */}
-        {showRightPanel && viewMode === 'edit' && (
-          <>
-            {showSignaturePanel ? (
-              <div className="
-                fixed md:relative z-30 md:z-auto
-                right-0 top-12 md:top-auto
-                bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-0
-                w-[280px] bg-[#1E293B] border-l border-white/5 overflow-y-auto shrink-0
-              ">
-                <SignaturePad onPlace={handleSignaturePlace} />
-              </div>
-            ) : showImagePanel ? (
-              <div className="
-                fixed md:relative z-30 md:z-auto
-                right-0 top-12 md:top-auto
-                bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-0
-                w-[280px] bg-[#1E293B] border-l border-white/5 overflow-y-auto shrink-0
-              ">
-                <ImageStamp onPlace={handleImagePlace} />
-              </div>
-            ) : (
-              <div className="
-                hidden md:block
-                w-[280px] shrink-0
-              ">
-                <PropertiesPanel />
-              </div>
-            )}
-          </>
+        {propertiesPanelOpen && panel && viewMode === 'edit' && (
+          <aside aria-label={panelTitle} onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            closeToolPanel();
+          }} className="absolute inset-y-0 right-0 z-20 hidden w-[272px] max-w-full shrink-0 flex-col border-l border-[var(--editor-divider)] bg-white md:flex min-[880px]:static min-[1200px]:w-72">
+            <div className="flex h-10 shrink-0 items-center justify-end px-2">
+              <Button variant="ghost" aria-label="Close tool options" className="workspace-icon"
+                onClick={closeToolPanel}><X aria-hidden="true" /></Button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">{renderPanel(false)}</div>
+          </aside>
         )}
       </div>
 
-      {/* Phone-only properties/file-tools bottom sheet. Desktop keeps the
-          fixed right panel above; PropertiesPanel content is shared. */}
-      <Sheet
-        open={activeSheet === 'properties' && viewMode === 'edit' && hasPropertiesContent(activeTool)}
-        onOpenChange={(open) => setActiveSheet(open ? 'properties' : null)}
-      >
-        <SheetContent
-          side="bottom"
-          className="md:hidden rounded-t-2xl border-none bg-[#1E293B] p-0 pb-[env(safe-area-inset-bottom)] max-h-[70dvh] overflow-y-auto"
-        >
-          {/* Title required by base-ui dialog a11y; visually the panel has its own heading */}
-          <SheetTitle className="sr-only">Tool properties</SheetTitle>
-          <PropertiesPanel variant="sheet" />
+      <ViewControls />
+      <SelectionContextBar />
+      <BottomToolbar />
+
+      <Sheet open={activeSheet === 'properties' && viewMode === 'edit' && !!panel}
+        onOpenChange={(open) => { if (!open && useUIStore.getState().activeSheet === 'properties') setActiveSheet(null); }}>
+        <SheetContent side="bottom" className="workspace-surface md:hidden max-h-[70dvh] overflow-auto rounded-t-xl border-none bg-white pb-[env(safe-area-inset-bottom)]">
+          <SheetTitle className="sr-only">{panelTitle}</SheetTitle>
+          {panel && renderPanel(true)}
         </SheetContent>
       </Sheet>
     </div>

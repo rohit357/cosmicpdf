@@ -19,10 +19,11 @@ const cursiveFonts = [
 const penColors = ['#0F172A', '#DC2626', '#2563EB', '#16A34A', '#7C3AED'];
 
 interface SignaturePadProps {
+  initialTab?: 'draw' | 'type' | 'upload';
   onPlace: (dataUrl: string) => void;
 }
 
-export default function SignaturePad({ onPlace }: SignaturePadProps) {
+export default function SignaturePad({ onPlace, initialTab = 'draw' }: SignaturePadProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [penColor, setPenColor] = useState('#0F172A');
@@ -197,18 +198,18 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
 
   return (
     <div className="p-4">
-      <h3 className="text-sm font-semibold text-white mb-1">Signature</h3>
-      <Separator className="bg-white/10 mb-4" />
+      <h3 className="text-sm font-semibold text-[var(--editor-text)] mb-1">Signature</h3>
+      <Separator className="bg-[var(--editor-divider)] mb-4" />
 
-      <Tabs defaultValue="draw">
-        <TabsList className="w-full bg-[#0F172A] mb-4">
-          <TabsTrigger value="draw" className="flex-1 text-xs data-[state=active]:bg-[#DC2626] data-[state=active]:text-white">
+      <Tabs defaultValue={initialTab}>
+        <TabsList className="w-full bg-[#F1F4F7] mb-4">
+          <TabsTrigger value="draw" className="flex-1 text-xs data-[state=active]:bg-[var(--editor-primary)] data-[state=active]:text-white">
             <PenTool className="w-3 h-3 mr-1" /> Draw
           </TabsTrigger>
-          <TabsTrigger value="type" className="flex-1 text-xs data-[state=active]:bg-[#DC2626] data-[state=active]:text-white">
+          <TabsTrigger value="type" className="flex-1 text-xs data-[state=active]:bg-[var(--editor-primary)] data-[state=active]:text-white">
             <Type className="w-3 h-3 mr-1" /> Type
           </TabsTrigger>
-          <TabsTrigger value="upload" className="flex-1 text-xs data-[state=active]:bg-[#DC2626] data-[state=active]:text-white">
+          <TabsTrigger value="upload" className="flex-1 text-xs data-[state=active]:bg-[var(--editor-primary)] data-[state=active]:text-white">
             <Upload className="w-3 h-3 mr-1" /> Upload
           </TabsTrigger>
         </TabsList>
@@ -217,7 +218,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
         <TabsContent value="draw" className="space-y-4">
           <canvas
             ref={canvasRef}
-            className="w-full aspect-[2/1] rounded-lg border border-white/10 cursor-crosshair bg-white touch-none"
+            className="w-full aspect-[2/1] rounded-lg border border-[var(--editor-outline)] cursor-crosshair bg-white touch-none"
             onMouseDown={startDrawing}
             onMouseMove={draw}
             onMouseUp={stopDrawing}
@@ -228,7 +229,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
           />
 
           <div>
-            <label className="text-xs font-medium text-[#94A3B8] mb-2 block">Pen Color</label>
+            <label className="text-xs font-medium text-[var(--editor-muted)] mb-2 block">Pen Color</label>
             <div className="flex gap-2">
               {penColors.map((color) => (
                 <button
@@ -236,7 +237,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
                   onClick={() => setPenColor(color)}
                   aria-label={`Pen color ${color}`}
                   aria-pressed={penColor === color}
-                  className={`w-6 h-6 rounded-full border-2 transition-all ${penColor === color ? 'border-[#DC2626] scale-110' : 'border-white/10'}`}
+                  className={`w-6 h-6 rounded-full border-2 transition-all ${penColor === color ? 'border-[var(--editor-primary)] scale-110' : 'border-[var(--editor-outline)]'}`}
                   style={{ backgroundColor: color }}
                 />
               ))}
@@ -244,7 +245,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
           </div>
 
           <div>
-            <label className="text-xs font-medium text-[#94A3B8] mb-2 block">
+            <label className="text-xs font-medium text-[var(--editor-muted)] mb-2 block">
               Pen Width: {penWidth}px
             </label>
             <Slider
@@ -261,7 +262,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
               variant="ghost"
               size="sm"
               onClick={clearCanvas}
-              className="text-[#94A3B8] hover:text-white"
+              className="text-[var(--editor-muted)] hover:text-[var(--editor-text)]"
             >
               <Trash2 className="w-3 h-3 mr-1" /> Clear
             </Button>
@@ -269,7 +270,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
               size="sm"
               onClick={placeDrawnSignature}
               disabled={!hasDrawing}
-              className="flex-1 bg-[#DC2626] hover:bg-[#B91C1C] text-white"
+              className="flex-1 bg-[var(--editor-primary)] hover:bg-[var(--editor-primary-hover)] text-white"
             >
               Place Signature
             </Button>
@@ -286,7 +287,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
               a.download = 'signature.png';
               a.click();
             }}
-            className="w-full text-[#94A3B8] hover:text-white text-xs"
+            className="w-full text-[var(--editor-muted)] hover:text-[var(--editor-text)] text-xs"
           >
             <Download className="w-3 h-3 mr-1" /> Save as PNG
           </Button>
@@ -299,7 +300,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
             value={typedName}
             onChange={(e) => setTypedName(e.target.value)}
             placeholder="Type your name"
-            className="w-full bg-[#0F172A] border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-1 focus:ring-[#DC2626]"
+            className="w-full bg-[#F1F4F7] border border-[var(--editor-outline)] rounded-lg px-3 py-2 text-[var(--editor-text)] text-sm focus:outline-none focus:ring-1 focus:ring-[var(--editor-focus)]"
           />
 
           <div className="space-y-2">
@@ -308,8 +309,8 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
                 key={font.name}
                 onClick={() => setSelectedFont(font)}
                 className={`w-full text-left px-3 py-2 rounded-lg text-lg transition-all ${selectedFont.name === font.name
-                    ? 'bg-[rgba(220,38,38,0.1)] border border-[#DC2626]/30 text-white'
-                    : 'text-[#94A3B8] hover:bg-[#0F172A] hover:text-white'
+                    ? 'bg-[var(--editor-selected)] border border-[var(--editor-primary)]/30 text-[var(--editor-text)]'
+                    : 'text-[var(--editor-muted)] hover:bg-[#F1F4F7] hover:text-[var(--editor-text)]'
                   }`}
                 style={{ fontFamily: font.family }}
               >
@@ -319,7 +320,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
           </div>
 
           <div>
-            <label className="text-xs font-medium text-[#94A3B8] mb-2 block">Color</label>
+            <label className="text-xs font-medium text-[var(--editor-muted)] mb-2 block">Color</label>
             <div className="flex gap-2">
               {penColors.map((color) => (
                 <button
@@ -327,7 +328,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
                   onClick={() => setPenColor(color)}
                   aria-label={`Pen color ${color}`}
                   aria-pressed={penColor === color}
-                  className={`w-6 h-6 rounded-full border-2 transition-all ${penColor === color ? 'border-[#DC2626] scale-110' : 'border-white/10'}`}
+                  className={`w-6 h-6 rounded-full border-2 transition-all ${penColor === color ? 'border-[var(--editor-primary)] scale-110' : 'border-[var(--editor-outline)]'}`}
                   style={{ backgroundColor: color }}
                 />
               ))}
@@ -337,7 +338,7 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
           <Button
             onClick={placeTypedSignature}
             disabled={!typedName.trim()}
-            className="w-full bg-[#DC2626] hover:bg-[#B91C1C] text-white"
+            className="w-full bg-[var(--editor-primary)] hover:bg-[var(--editor-primary-hover)] text-white"
           >
             Place Signature
           </Button>
@@ -346,9 +347,9 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
         {/* Upload Tab */}
         <TabsContent value="upload" className="space-y-4">
           {!uploadedSignature && !isRemovingBg ? (
-            <div className="border-2 border-dashed border-white/10 rounded-xl p-8 text-center hover:border-[#DC2626]/30 transition-colors">
+            <div className="border-2 border-dashed border-[var(--editor-outline)] rounded-xl p-8 text-center hover:border-[var(--editor-primary)]/30 transition-colors">
               <Upload className="w-8 h-8 text-[#64748B] mx-auto mb-2" />
-              <p className="text-sm text-[#94A3B8] mb-2">Upload signature image</p>
+              <p className="text-sm text-[var(--editor-muted)] mb-2">Upload signature image</p>
               <p className="text-xs text-[#475569]">Auto-removes background</p>
               <input
                 type="file"
@@ -358,25 +359,25 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
                 id="sig-upload"
               />
               <label htmlFor="sig-upload">
-                <span className="inline-flex items-center mt-3 text-sm text-[#DC2626] hover:text-[#B91C1C] cursor-pointer font-medium">
+                <span className="inline-flex items-center mt-3 text-sm text-[var(--editor-danger)] hover:text-[#B91C1C] cursor-pointer font-medium">
                   Choose File
                 </span>
               </label>
             </div>
           ) : isRemovingBg ? (
-            <div className="border-2 border-white/5 rounded-xl p-8 text-center bg-[#0F172A] space-y-4">
-              <Loader2 className="w-8 h-8 text-[#DC2626] mx-auto animate-spin" />
-              <p className="text-sm text-white">{bgMessage || 'Processing...'}</p>
-              <div className="w-full bg-[#1E293B] rounded-full h-1.5 overflow-hidden">
+            <div className="border-2 border-[var(--editor-divider)] rounded-xl p-8 text-center bg-[#F1F4F7] space-y-4">
+              <Loader2 className="w-8 h-8 text-[var(--editor-danger)] mx-auto animate-spin" />
+              <p className="text-sm text-[var(--editor-text)]">{bgMessage || 'Processing...'}</p>
+              <div className="w-full bg-white rounded-full h-1.5 overflow-hidden">
                 <div
-                  className="bg-[#DC2626] h-1.5 transition-all duration-300"
+                  className="bg-[var(--editor-primary)] h-1.5 transition-all duration-300"
                   style={{ width: `${bgProgress}%` }}
                 />
               </div>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="relative rounded-lg overflow-hidden border border-white/10 bg-white">
+              <div className="relative rounded-lg overflow-hidden border border-[var(--editor-outline)] bg-white">
                 <div className="p-4 flex items-center justify-center min-h-[120px]">
                   <img
                     src={uploadedSignature!}
@@ -391,13 +392,13 @@ export default function SignaturePad({ onPlace }: SignaturePadProps) {
                   variant="ghost"
                   size="sm"
                   onClick={() => setUploadedSignature(null)}
-                  className="text-[#94A3B8] hover:text-white"
+                  className="text-[var(--editor-muted)] hover:text-[var(--editor-text)]"
                 >
                   <Trash2 className="w-3 h-3 mr-1" /> Clear
                 </Button>
                 <Button
                   onClick={() => onPlace(uploadedSignature!)}
-                  className="flex-1 bg-[#DC2626] hover:bg-[#B91C1C] text-white"
+                  className="flex-1 bg-[var(--editor-primary)] hover:bg-[var(--editor-primary-hover)] text-white"
                 >
                   Place Signature
                 </Button>

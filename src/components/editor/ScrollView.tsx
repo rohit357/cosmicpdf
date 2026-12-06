@@ -80,8 +80,7 @@ export default function ScrollView() {
   // Scroll the current page into view when entering scroll mode.
   useEffect(() => {
     activePageRef.current?.scrollIntoView({ block: 'start' });
-    // Only on mount — subsequent scrolling is user-driven.
-  }, []);
+  }, [currentPageIndex]);
 
   const openInEditor = (index: number) => {
     setCurrentPage(index);
