@@ -357,3 +357,13 @@
     min-height: 44px;
   }
 }
+
+
+/* Keep Fabric's focus target in the scrollport. Its inline coordinates use
+   unscaled canvas dimensions and can overflow the document. */
+[data-editor-text-input] > textarea[data-fabric] {
+  top: 0 !important;
+  left: 0 !important;
+  padding: 0 !important;
+  font-size: 16px !important;
+}

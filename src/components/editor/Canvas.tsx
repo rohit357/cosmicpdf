@@ -10,7 +10,7 @@ import { useUIStore } from '@/store/uiStore';
 import { createHighlight, createImageElement, createRedactBox, createShape, createTextElement } from '@/lib/canvas/elements';
 import type { ShapeOptions } from '@/types';
 import { deleteSelectedObject, eraseObjectAt } from '@/lib/canvas/fabricManager';
-import type { Canvas as FabricCanvas } from 'fabric';
+import type { Canvas as FabricCanvas, IText } from 'fabric';
 
 interface CanvasEditorProps {
   canvasRef: React.MutableRefObject<FabricCanvas | null>;
@@ -33,6 +33,8 @@ type DragState = {
 export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProps) {
   const canvasElRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const textInputHost = useRef<HTMLDivElement>(null);
+  const textConstructor = useRef<typeof IText | null>(null);
   const pageFrameRef = useRef<HTMLDivElement>(null);
   const centerRef = useRef({ x: 0.5, y: 0.5 });
   const panPointer = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -91,6 +93,19 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
 
     const fitOrCenter = () => {
       if (!viewport.clientWidth || !viewport.clientHeight) return;
+      const text = getActiveCanvas()?.getActiveObject() as IText | undefined;
+      if (viewport.closest('[data-editor-keyboard]') && text?.isEditing) {
+        // Keep document zoom while the keyboard reduces the visible area.
+        const bounds = text.getBoundingRect();
+        const top = frame.offsetTop + bounds.top * zoom;
+        const bottom = top + bounds.height * zoom;
+        if (bottom > viewport.scrollTop + viewport.clientHeight - 8) {
+          viewport.scrollTop = Math.max(0, Math.min(top, bottom - viewport.clientHeight + 8));
+        } else if (top < viewport.scrollTop) {
+          viewport.scrollTop = Math.max(0, top - 8);
+        }
+        return;
+      }
       if (fitMode) {
         const margin = parseFloat(getComputedStyle(viewport).getPropertyValue('--editor-page-margin')) || 0;
         const widthScale = (viewport.clientWidth - 2 * margin) / currentPage.width;
@@ -177,9 +192,17 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
       await setCanvasBackground(canvas, currentPage.imageDataUrl, currentPage.width, currentPage.height);
       if (!mounted) return;
 
+      const { IText: TextClass } = await getFabric();
+      if (!mounted) return;
+      textConstructor.current = TextClass;
       canvasRef.current = canvas;
       setActiveCanvas(canvas);
       const readyCanvas = canvas;
+      const attachTextInput = (object: import('fabric').FabricObject) => {
+        if (object instanceof TextClass) object.hiddenTextareaContainer = textInputHost.current;
+      };
+      readyCanvas.getObjects().forEach(attachTextInput);
+      readyCanvas.on('object:added', ({ target }) => attachTextInput(target));
       const syncSelection = () => syncCanvasObjects(readyCanvas);
       readyCanvas.on('selection:created', syncSelection);
       readyCanvas.on('mouse:down', () => {
@@ -311,7 +334,11 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
 
       switch (activeTool) {
         case 'text': {
-          const textEl = await createTextElement(
+          // Create and focus synchronously in the completed click or Enter event.
+          const TextClass = textConstructor.current;
+          if (!TextClass) return;
+          const textEl = createTextElement(
+            TextClass,
             'Type here...',
             x,
             y,
@@ -320,7 +347,6 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
           if (!isCurrentCanvas(canvas)) return;
           identifyObject(textEl, 'Text');
           canvas.add(textEl);
-          placedObj = textEl;
 
           // Switch to select first so the object becomes selectable/editable
           switchToSelect();
@@ -329,7 +355,7 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
           canvas.setActiveObject(textEl);
           textEl.enterEditing();
           textEl.selectAll();
-          canvas.requestRenderAll();
+          canvas.renderAll();
           return; // Commit the insertion when inline editing ends.
         }
 
@@ -505,7 +531,7 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
       }
       if (activeTool === 'pen') {
         drawInk(e, 'start');
-      } else if (CLICK_PLACE_TOOLS.includes(activeTool)) {
+      } else if (activeTool === 'redact') {
         handleClickPlace(e);
       } else if (DRAG_DRAW_TOOLS.includes(activeTool)) {
         handleDragStart(e);
@@ -714,6 +740,7 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
       onPointerUp={handleContainerPointerUp}
       onPointerCancel={handleContainerPointerUp}
     >
+      <div ref={textInputHost} data-editor-text-input className="sticky left-0 top-0 size-0" />
       <div className="flex h-max min-h-full w-max min-w-full items-center justify-center p-[var(--editor-page-margin)]">
         <div ref={pageFrameRef} className="relative shrink-0 overflow-hidden bg-white shadow-sm" style={{
           width: (currentPage?.width ?? 0) * zoom,
@@ -726,7 +753,8 @@ export default function CanvasEditor({ canvasRef, restoreIds }: CanvasEditorProp
             {isReady && needsOverlay && (
               <div className="absolute inset-0 z-10"
                 style={{ cursor: getCursor(), touchAction: 'none' }}
-                onPointerDown={handlePointerDown}
+                onClick={activeTool === 'text' ? (event) => { void handleClickPlace(event); } : undefined}
+                onPointerDown={activeTool === 'text' ? undefined : handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={() => { cancelInk(); cancelDrag(); if (activeTool === 'eraser') saveState(); }}

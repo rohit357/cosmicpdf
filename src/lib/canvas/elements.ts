@@ -19,15 +19,14 @@ function getStrokeDashArray(dash: ShapeOptions['strokeDash'], strokeWidth: numbe
 /**
  * Create a text element
  */
-export async function createTextElement(
+export function createTextElement(
+  IText: typeof import('fabric').IText,
   text: string,
   x: number,
   y: number,
   options: TextAnnotationOptions
 ) {
-  const fabric = await import('fabric');
-  
-  return new fabric.IText(text, {
+  return new IText(text, {
     left: x,
     top: y,
     fontFamily: options.fontFamily,

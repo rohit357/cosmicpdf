@@ -47,6 +47,28 @@ export default function EditorPage() {
 
 function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: Uint8Array }) {
   const canvasRef = useRef<FabricCanvas | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const workspace = workspaceRef.current;
+    if (!viewport || !workspace) return;
+
+    const update = () => {
+      const focused = document.activeElement;
+      const editing = focused instanceof HTMLElement &&
+        (focused.matches('input, textarea') || focused.isContentEditable);
+      const keyboard = editing && Math.abs(viewport.scale - 1) < 0.01 &&
+        window.innerHeight - viewport.height > 80;
+      workspace.toggleAttribute('data-editor-keyboard', keyboard);
+      if (keyboard) workspace.style.setProperty('--editor-keyboard-height', String(viewport.height) + 'px');
+      else workspace.style.removeProperty('--editor-keyboard-height');
+    };
+
+    viewport.addEventListener('resize', update);
+    update();
+    return () => viewport.removeEventListener('resize', update);
+  }, []);
   const [dialog, setDialog] = useState<'export' | 'replace' | 'export-before-replace' | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState(false);
@@ -259,7 +281,7 @@ function EditorSession({ sessionId, pdfBytes }: { sessionId: number; pdfBytes: U
   };
 
   return (
-    <div className="editor-workspace flex h-dvh flex-col overflow-hidden">
+    <div ref={workspaceRef} className="editor-workspace flex flex-col overflow-hidden" style={{ height: 'var(--editor-keyboard-height, 100dvh)' }}>
       <ToastContainer />
 
       <Toolbar onExport={requestExport} onOpen={requestOpen} onUndo={handleUndo} onRedo={handleRedo} />

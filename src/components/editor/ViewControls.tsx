@@ -34,7 +34,7 @@ export default function ViewControls() {
           <input key={pageIndex} name="page" type="number" aria-label="Go to page"
             min={1} max={readyCount} disabled={!readyCount} defaultValue={pageIndex + 1}
             onBlur={(event) => { event.currentTarget.value = String(pageIndex + 1); }}
-            className="w-[3ch] min-w-7 rounded border border-[var(--editor-outline)] px-0.5 py-0.5 text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
+            className="w-[3ch] min-w-7 rounded border border-[var(--editor-outline)] px-0.5 py-0.5 text-center text-base md:text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" />
           <span aria-label={pageCount ? `of ${pageCount} pages` : 'Page count loading'}>/ {pageCount || '…'}</span>
         </form>
         <Button variant="ghost" className="workspace-icon h-full!" aria-label="Next page" disabled={pageIndex + 1 >= readyCount} onClick={() => goToPage(pageIndex + 1)}><ChevronRight /></Button>
